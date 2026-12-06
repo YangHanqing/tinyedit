@@ -141,8 +141,8 @@ private struct FindInput: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+    func makeNSView(context: Context) -> Field {
+        let field = Field()
         field.delegate = context.coordinator
         field.placeholderString = title
         field.setAccessibilityLabel(title)
@@ -160,27 +160,58 @@ private struct FindInput: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: NSTextField, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.input = self
+    func updateNSView(_ field: Field, context: Context) {
+        context.coordinator.input = self
         if let editor = field.currentEditor() {
             if editor.string != text { editor.string = text }
         } else if field.stringValue != text {
             field.stringValue = text
         }
-        guard let focusToken, coordinator.appliedFocus != focusToken else { return }
-        DispatchQueue.main.async { [weak field, weak coordinator] in
-            guard let field, let coordinator, field.window != nil,
-                  coordinator.input.focusToken == focusToken, coordinator.appliedFocus != focusToken else { return }
-            coordinator.appliedFocus = focusToken
-            field.selectText(nil)
-            field.currentEditor()?.selectAll(nil)
+        field.focusToken = focusToken
+    }
+
+    final class Field: NSTextField {
+        var focusToken: Int? {
+            didSet { selectWhenMounted() }
+        }
+        private var appliedFocus: Int?
+        private var selectionScheduled = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            selectWhenMounted()
+        }
+
+        override func viewDidUnhide() {
+            super.viewDidUnhide()
+            selectWhenMounted()
+        }
+
+        override func layout() {
+            super.layout()
+            selectWhenMounted()
+        }
+
+        private func selectWhenMounted() {
+            guard window != nil, !isHiddenOrHasHiddenAncestor, let focusToken, appliedFocus != focusToken,
+                  !selectionScheduled else { return }
+            selectionScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.selectionScheduled = false
+                guard self.window != nil, !self.isHiddenOrHasHiddenAncestor,
+                      let token = self.focusToken, self.appliedFocus != token else { return }
+                self.selectText(nil)
+                // AppKit may defer creating the field editor while SwiftUI is inserting the replacement row.
+                guard let editor = self.currentEditor() else { return }
+                editor.selectAll(nil)
+                self.appliedFocus = token
+            }
         }
     }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var input: FindInput
-        var appliedFocus: Int?
 
         init(_ input: FindInput) { self.input = input }
 

@@ -182,7 +182,10 @@ final class EditorSlotTests: XCTestCase {
 
         state.find.replacement = #"$1\r\n"#
         state.showFind(replace: true)
-        try await Task.sleep(for: .milliseconds(250))
+        for _ in 0..<20 {
+            if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, editor.string == #"$1\r\n"# { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
         let replaceEditor = try XCTUnwrap(window.firstResponder as? NSTextView)
         XCTAssertTrue(replaceEditor.isFieldEditor)
         XCTAssertEqual(replaceEditor.string, #"$1\r\n"#)
