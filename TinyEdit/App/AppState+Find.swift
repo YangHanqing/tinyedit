@@ -20,7 +20,8 @@ extension AppState {
         }
         previewReader.closeFind(focus: false)
         if let doc = activeLargeFile {
-            if let (a, b) = doc.selectionRange, a.row == b.row, b.column - a.column < 1000, let text = doc.selectedText(),
+            if !find.visible || window?.firstResponder === largeView,
+               let (a, b) = doc.selectionRange, a.row == b.row, b.column - a.column < 1000, let text = doc.selectedText(),
                !text.isEmpty {
                 find.query = find.regex ? NSRegularExpression.escapedPattern(for: text) : text
             }
@@ -36,7 +37,8 @@ extension AppState {
         }
         leaveFullPreview()
         let sel = host.textView.selectedRange()
-        if let ns = liveText, sel.length > 0, sel.length < 1000, NSMaxRange(sel) <= ns.length {
+        if !find.visible || window?.firstResponder === host.textView,
+           let ns = liveText, sel.length > 0, sel.length < 1000, NSMaxRange(sel) <= ns.length {
             let s = ns.substring(with: sel)
             if !s.contains("\n") { find.query = find.regex ? NSRegularExpression.escapedPattern(for: s) : s }
         }
@@ -197,10 +199,11 @@ extension AppState {
         let tv = host.textView
         if selectionMatchesQuery() {
             let sel = tv.selectedRange()
-            var replacement = find.replacement
+            let template = FindPattern.replacementTemplate(find.replacement, regex: find.regex)
+            var replacement = template
             if let re = findRegex, let ns = liveText, NSMaxRange(sel) <= ns.length,
                let m = re.firstMatch(in: ns as String, options: [.withTransparentBounds], range: sel) {
-                replacement = re.replacementString(for: m, in: ns as String, offset: 0, template: find.replacement)
+                replacement = re.replacementString(for: m, in: ns as String, offset: 0, template: template)
             }
             tv.insertText(replacement, replacementRange: sel) // one undo step
         }
@@ -212,7 +215,7 @@ extension AppState {
         guard !find.query.isEmpty, let ns = liveText else { return }
         var ranges: [NSRange] = []
         var replacements: [String] = []
-        let template = LineEnding.normalizeToLF(find.replacement)
+        let template = FindPattern.replacementTemplate(find.replacement, regex: find.regex)
         if find.regex {
             guard let re = findRegex else { return }
             let snapshot = ns.copy() as! NSString

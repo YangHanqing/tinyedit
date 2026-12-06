@@ -18,7 +18,8 @@ extension AppState {
 
     /// Send on the card a pasted curl command brought up.
     func sendPastedCurl() {
-        guard let id = session.selectedBufferID, let offer = session.buffers[id]?.pasteSuggestion?.curl else { return }
+        guard let id = session.selectedBufferID, let offer = session.buffers[id]?.pasteSuggestion?.curl,
+              offer.command.unsupported == nil else { return }
         dismissPasteSuggestion()
         curlSources[id] = stores[id].flatMap { Self.curlSource(offer.range, in: $0.textStorage.mutableString) }
         startCurl(offer.command, for: id)
@@ -30,12 +31,25 @@ extension AppState {
         let ns = store.textStorage.mutableString
         let sel = host.textView.selectedRange()
         let range = sel.length > 0 ? sel : CurlCommand.commandRange(around: sel.location, in: ns)
-        guard let range, NSMaxRange(range) <= ns.length,
-              let command = CurlCommand.parse(ns.substring(with: range)) else {
+        guard let range, NSMaxRange(range) <= ns.length else {
+            return showToast(String(localized: "No curl command at the cursor"), error: true)
+        }
+        let source = ns.substring(with: range)
+        guard let command = CurlCommand.parse(source) else {
             return showToast(String(localized: "No curl command at the cursor"), error: true)
         }
         if let option = command.unsupported {
             return showToast(String(localized: "Can't send: \(option) is not supported"), error: true)
+        }
+        if !command.routeOptions.isEmpty {
+            let summary = CurlSummary(command)
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Send curl Request")
+            alert.informativeText = "\(summary.method) \(summary.host)\n" + summary.routeOptions.joined(separator: "\n")
+            alert.addButton(withTitle: String(localized: "Send"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn, session.selectedBufferID == id,
+                  NSMaxRange(range) <= ns.length, ns.substring(with: range) == source else { return }
         }
         if session.buffers[id]?.pasteSuggestion?.curl != nil { dismissPasteSuggestion() }
         curlSources[id] = Self.curlSource(range, in: ns)
@@ -142,7 +156,10 @@ extension AppState {
         let summary = CurlSummary(command)
         let task = Task { [weak self] in
             let work = Task.detached(priority: .userInitiated) { () -> Result<CurlResponse, Error> in
-                do { return .success(try await CurlRunner.send(command)) } catch { return .failure(error) }
+                do {
+                    if !command.routeOptions.isEmpty { return .success(try CurlAddressRunner.send(command)) }
+                    return .success(try await CurlRunner.send(command))
+                } catch { return .failure(error) }
             }
             let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             guard !Task.isCancelled, let self else { return }

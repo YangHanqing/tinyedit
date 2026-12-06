@@ -64,7 +64,8 @@ struct LargeFileQuery: @unchecked Sendable, Equatable {
         let ns = line as NSString
         let all = NSRange(location: 0, length: ns.length)
         if let regex {
-            let template = isRegex ? replacement : NSRegularExpression.escapedTemplate(for: replacement)
+            let template = isRegex ? FindPattern.replacementTemplate(replacement, regex: true)
+                : NSRegularExpression.escapedTemplate(for: replacement)
             return FindPattern.replacing(regex, in: ns, ranges: ranges(in: line), template: template)
         }
         let options: NSString.CompareOptions = caseSensitive ? [.literal] : [.literal, .caseInsensitive]
@@ -76,7 +77,8 @@ struct LargeFileQuery: @unchecked Sendable, Equatable {
         guard isRegex, let regex, let m = regex.firstMatch(in: line, options: [], range: range), m.range == range else {
             return template
         }
-        return regex.replacementString(for: m, in: line, offset: 0, template: template)
+        return regex.replacementString(for: m, in: line, offset: 0,
+                                       template: FindPattern.replacementTemplate(template, regex: true))
     }
 }
 

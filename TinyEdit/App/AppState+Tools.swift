@@ -32,24 +32,11 @@ extension AppState {
     private func analyzeForPalette() {
         paletteInsightsTask?.cancel()
         guard let id = session.selectedBufferID, let store = stores[id] else { return }
-        let ns = store.textStorage.mutableString
-        let sel = host.textView.selectedRange()
-        let target = sel.length > 0 && NSMaxRange(sel) <= ns.length ? sel : NSRange(location: 0, length: ns.length)
-        let lineTarget = TextTransform.lineRange(covering: target, in: ns)
-        guard lineTarget.length <= ToolInsights.maxLength else { return }
-        let text = ns.substring(with: target)
-        let lines = ns.substring(with: lineTarget)
+        guard let input = toolInput(in: store, selection: host.textView.selectedRange()) else { return }
         let generation = store.generation
-        let preferences = TranslationPreferences.load()
-        var context = PaletteContext(language: session.buffers[id]?.language ?? .plain, onSelection: sel.length > 0)
-        context.nativeLanguage = TranslationLanguages.canonical(
-            preferences.primary.isEmpty ? (TranslationLanguages.systemPreferences.first ?? "en") : preferences.primary)
-        if sel.length == 0, let range = CurlCommand.commandRange(around: sel.location, in: ns) {
-            context.curlAtCaret = ns.substring(with: range)
-        }
         paletteInsightsTask = Task { [weak self] in
             let insights = await Task.detached(priority: .userInitiated) {
-                ToolInsights.compute(text: text, lines: lines, context: context)
+                input.insights()
             }.value
             guard let self, !Task.isCancelled, self.paletteVisible, store.generation == generation else { return }
             self.paletteInsights = insights
@@ -57,17 +44,19 @@ extension AppState {
     }
 
     /// Disabled per `paletteInsights` once the analysis is in; until then (or above its size limit) all enabled.
-    var paletteCommands: [PaletteCommand] {
+    var paletteCommands: [PaletteCommand] { toolCommands(insights: paletteInsights) }
+
+    private func toolCommands(insights: ToolInsights?) -> [PaletteCommand] {
         let commands = TextTool.allCases.map { tool in
             PaletteCommand(id: tool.id, title: tool.title, englishTitle: tool.englishTitle, keywords: tool.keywords,
-                           category: tool.group.title, count: paletteInsights?.counts[tool]) { [weak self] in self?.run(tool) }
+                           category: tool.group.title, count: insights?.counts[tool]) { [weak self] in self?.run(tool) }
         } + [
             PaletteCommand(id: PaletteCommandID.translateSelection, title: String(localized: "Translate Selection…"), englishTitle: "Translate Selection", keywords: "translation language 翻译", category: String(localized: "Translation")) { [weak self] in self?.presentTranslation() },
             PaletteCommand(id: PaletteCommandID.translateDocument, title: String(localized: "Translate Document…"), englishTitle: "Translate Document", keywords: "translation language 翻译", category: String(localized: "Translation")) { [weak self] in self?.presentTranslation(wholeDocument: true) },
             PaletteCommand(id: "compareWith", title: String(localized: "Compare With…"), englishTitle: "Compare With", keywords: "diff difference compare 比较 对比 差异", category: String(localized: "Compare")) { [weak self] in self?.showComparePalette() },
             PaletteCommand(id: PaletteCommandID.sendCurl, title: String(localized: "Send curl Request"), englishTitle: "Send curl Request", keywords: "http request api run execute 发送 请求 接口", category: "HTTP") { [weak self] in self?.sendCurlAtCursor() }
         ]
-        guard let disabled = paletteInsights?.disabled, !disabled.isEmpty else { return commands }
+        guard let disabled = insights?.disabled, !disabled.isEmpty else { return commands }
         return commands.map { command in
             var command = command
             command.enabled = !disabled.contains(command.id)
@@ -90,6 +79,101 @@ extension AppState {
     /// Empty query: Suggested (up to three, when the analysis found something), then one section per group.
     var paletteSections: [PaletteSection] {
         PaletteSection.make(paletteCommands, suggested: paletteInsights?.suggested ?? [])
+    }
+
+    // MARK: Selection actions
+
+    struct SelectionActions {
+        var bufferID: UUID
+        var generation: UInt64
+        var range: NSRange
+        var insights: ToolInsights
+    }
+
+    private struct ToolInput: Sendable {
+        var text: String
+        var lines: String
+        var context: PaletteContext
+
+        func insights() -> ToolInsights { ToolInsights.compute(text: text, lines: lines, context: context) }
+    }
+
+    private func toolInput(in store: BufferTextStore, selection sel: NSRange) -> ToolInput? {
+        let ns = store.textStorage.mutableString
+        let target = sel.length > 0 && NSMaxRange(sel) <= ns.length ? sel : NSRange(location: 0, length: ns.length)
+        let lineTarget = TextTransform.lineRange(covering: target, in: ns)
+        guard lineTarget.length <= ToolInsights.maxLength else { return nil }
+        let text = ns.substring(with: target)
+        let lines = lineTarget == target ? text : ns.substring(with: lineTarget)
+        let preferences = TranslationPreferences.load()
+        var context = PaletteContext(language: session.buffers[store.id]?.language ?? .plain, onSelection: sel.length > 0)
+        context.nativeLanguage = TranslationLanguages.canonical(
+            preferences.primary.isEmpty ? (TranslationLanguages.systemPreferences.first ?? "en") : preferences.primary)
+        if sel.length == 0, let range = CurlCommand.commandRange(around: sel.location, in: ns) {
+            context.curlAtCaret = ns.substring(with: range)
+        }
+        return ToolInput(text: text, lines: lines, context: context)
+    }
+
+    func refreshSelectionActions(_ store: BufferTextStore) {
+        selectionActionsTask?.cancel()
+        guard let range = actionSelection(in: store) else {
+            if selectionActions != nil { selectionActions = nil }
+            return
+        }
+        let generation = store.generation
+        if let actions = selectionActions, actions.bufferID == store.id, actions.generation == generation,
+           actions.range == range { return }
+        if selectionActions != nil { selectionActions = nil }
+        selectionActionsTask = Task { [weak self, weak store] in
+            try? await Task.sleep(for: .milliseconds(160))
+            guard let self, let store, !Task.isCancelled, store.generation == generation,
+                  self.actionSelection(in: store) == range, let input = self.toolInput(in: store, selection: range) else { return }
+            let insights = await Task.detached(priority: .userInitiated) { input.insights() }.value
+            guard !Task.isCancelled, store.generation == generation, self.actionSelection(in: store) == range else { return }
+            self.selectionActions = SelectionActions(bufferID: store.id, generation: generation, range: range, insights: insights)
+        }
+    }
+
+    private func actionSelection(in store: BufferTextStore) -> NSRange? {
+        guard activeLargeFile == nil, session.selectedBufferID == store.id, host.activeStore === store,
+              host.textView.selectedRanges.count == 1 else { return nil }
+        let range = host.textView.selectedRange()
+        guard range.length > 0, range.length <= ToolInsights.maxLength, NSMaxRange(range) <= store.length else { return nil }
+        return range
+    }
+
+    var primarySelectionAction: PaletteCommand? {
+        guard !previewFull, let actions = selectionActions, actions.bufferID == session.selectedBufferID,
+              let id = actions.insights.suggested.first else { return nil }
+        return selectionCommands(actions).first { $0.id == id }
+    }
+
+    private func selectionCommands(_ actions: SelectionActions) -> [PaletteCommand] {
+        toolCommands(insights: actions.insights).filter {
+            $0.enabled && $0.id != PaletteCommandID.translateDocument && $0.id != "compareWith"
+        }.map { command in
+            PaletteCommand(id: command.id, title: command.title, englishTitle: command.englishTitle,
+                           keywords: command.keywords, category: command.category) { [weak self] in
+                guard let self, let store = self.activeStore, store.id == actions.bufferID,
+                      store.generation == actions.generation, self.actionSelection(in: store) == actions.range else { return }
+                command.action()
+            }
+        }
+    }
+
+    func selectionMenuItems() -> (suggested: [PaletteCommand], others: [PaletteCommand])? {
+        guard let store = activeStore, let range = actionSelection(in: store) else { return nil }
+        let actions: SelectionActions
+        if let cached = selectionActions, cached.bufferID == store.id, cached.generation == store.generation, cached.range == range {
+            actions = cached
+        } else {
+            guard let input = toolInput(in: store, selection: range) else { return nil }
+            actions = SelectionActions(bufferID: store.id, generation: store.generation, range: range, insights: input.insights())
+        }
+        let commands = selectionCommands(actions)
+        return (actions.insights.suggested.compactMap { id in commands.first { $0.id == id } },
+                commands.filter { !actions.insights.suggested.contains($0.id) })
     }
 
     // MARK: Text tools

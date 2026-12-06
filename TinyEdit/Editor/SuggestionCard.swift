@@ -369,6 +369,12 @@ struct SuggestionCard: View {
                 }
                 requestLine(summary)
                 requestDetails(summary)
+                if !summary.routeOptions.isEmpty {
+                    Text(verbatim: summary.routeOptions.joined(separator: "\n"))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 8) {
                     if let option = summary.unsupported {
                         Image(systemName: "exclamationmark.triangle.fill")

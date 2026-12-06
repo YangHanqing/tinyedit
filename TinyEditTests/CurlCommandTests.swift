@@ -54,6 +54,8 @@ final class CurlCommandTests: XCTestCase {
         XCTAssertEqual(try parse("curl ftp://x.test/f").unsupported, "ftp://")
         XCTAssertEqual(try parse("curl -H 'Host: other.test' https://x.test").unsupported, "-H Host")
         XCTAssertEqual(try parse("curl -H 'Host: x.test' -H 'Host: other.test' https://x.test").unsupported, "-H Host")
+        XCTAssertEqual(try parse("curl --connect-to malformed https://x.test").unsupported, "--connect-to")
+        XCTAssertEqual(try parse("curl --connect-to x.test:443:127.0.0.1:99999 https://x.test").unsupported, "--connect-to")
         XCTAssertEqual(try parse("curl --location-trusted https://x.test").unsupported, "--location-trusted")
         XCTAssertNil(try parse("curl -H 'Host: x.test' https://x.test").unsupported)
         // -G with raw spaces or JSON must encode safely instead of trapping URLComponents.percentEncodedQuery.

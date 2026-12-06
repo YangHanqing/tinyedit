@@ -115,6 +115,100 @@ final class EditorSlotTests: XCTestCase {
         }
     }
 
+    func testSelectionSuggestionRunsFromEditorsContextMenu() async throws {
+        let state = AppState.shared
+        for _ in 0..<100 where !state.launchGateOpen { try await Task.sleep(for: .milliseconds(50)) }
+        let window = try XCTUnwrap(state.window)
+        let input = #"{"x":1}"#
+        XCTAssertTrue(state.openTranslationTab(input))
+        let id = try XCTUnwrap(state.session.selectedBufferID)
+        defer { state.removeBuffer(id) }
+
+        let textView = state.host.textView
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(textView)
+        try await Task.sleep(for: .milliseconds(200))
+        let selection = NSRange(location: 0, length: textView.string.utf16.count)
+        textView.setSelectedRange(selection)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(state.primarySelectionAction?.id, TextTool.formatJSON.id)
+
+        let firstCharacter = textView.firstRect(forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil)
+        let point = window.convertPoint(fromScreen: NSPoint(x: firstCharacter.midX, y: firstCharacter.midY))
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point,
+                                                    modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let menu = try XCTUnwrap(textView.menu(for: event))
+        let item = try XCTUnwrap(menu.items.first { $0.title == TextTool.formatJSON.title })
+        let action = try XCTUnwrap(item.action)
+        XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNotEqual(textView.string, input)
+        XCTAssertTrue(textView.string.contains("\n"))
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertNil(state.primarySelectionAction)
+    }
+
+    func testFindFocusAndMultilineReplacement() async throws {
+        let state = AppState.shared
+        for _ in 0..<100 where !state.launchGateOpen { try await Task.sleep(for: .milliseconds(50)) }
+        let window = try XCTUnwrap(state.window)
+        XCTAssertTrue(state.openTranslationTab("a,b,c"))
+        let id = try XCTUnwrap(state.session.selectedBufferID)
+        defer {
+            state.hideFind()
+            state.find.regex = false
+            state.find.query = ""
+            state.find.replacement = ""
+            state.removeBuffer(id)
+        }
+        let textView = state.host.textView
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        window.makeFirstResponder(textView)
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        state.find.query = "(,)"
+        state.find.regex = true
+        state.showFind(replace: false)
+        try await Task.sleep(for: .milliseconds(350))
+
+        let findEditor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        XCTAssertTrue(findEditor.isFieldEditor)
+        XCTAssertEqual(findEditor.selectedRange(), NSRange(location: 0, length: 3))
+        findEditor.setSelectedRange(NSRange(location: 1, length: 0))
+        state.showFind(replace: false)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(findEditor.selectedRange(), NSRange(location: 0, length: 3))
+
+        state.find.replacement = #"$1\r\n"#
+        state.showFind(replace: true)
+        try await Task.sleep(for: .milliseconds(250))
+        let replaceEditor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        XCTAssertTrue(replaceEditor.isFieldEditor)
+        XCTAssertEqual(replaceEditor.string, #"$1\r\n"#)
+        XCTAssertEqual(replaceEditor.selectedRange(), NSRange(location: 0, length: 6))
+        state.replaceAll()
+        XCTAssertEqual(textView.string, "a,\nb,\nc")
+
+        state.find.regex = false
+        state.find.query = "b"
+        replaceEditor.selectAll(nil)
+        replaceEditor.insertText("B", replacementRange: replaceEditor.selectedRange())
+        replaceEditor.doCommand(by: #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(state.find.replacement, "B\n")
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.setString("B\nD", forType: .string)
+        replaceEditor.selectAll(nil)
+        XCTAssertTrue(replaceEditor.readSelection(from: pasteboard))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(state.find.replacement, "B\nD")
+        state.replaceAll()
+        XCTAssertEqual(textView.string, "a,\nB\nD,\nc")
+    }
+
     /// Edit ▸ Undo / Redo send `undo:` / `redo:` to the first responder. The window answers them with its
     /// own manager, not the buffer's, so ⌘Z does nothing unless the text view answers first. Tests have no key
     /// window, so this walks the responder chain from the first responder, as the menu does.

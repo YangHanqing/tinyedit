@@ -135,6 +135,49 @@ final class EditorTextView: NSTextView {
         scrollRangeToVisible(selectedRange())
     }
 
+    var selectionMenuItems: (() -> (suggested: [PaletteCommand], others: [PaletteCommand])?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let original = super.menu(for: event)
+        guard let commands = selectionMenuItems?(),
+              !commands.suggested.isEmpty || !commands.others.isEmpty else { return original }
+        let menu = original?.copy() as? NSMenu ?? NSMenu()
+        if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+        for command in commands.suggested { menu.addItem(selectionMenuItem(command)) }
+        if !commands.others.isEmpty {
+            let title = String(localized: "Selection Tools")
+            let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let submenu = NSMenu(title: title)
+            var groups: [String: NSMenu] = [:]
+            for command in commands.others {
+                if let group = groups[command.category] {
+                    group.addItem(selectionMenuItem(command))
+                } else {
+                    let group = NSMenu(title: command.category)
+                    let item = NSMenuItem(title: group.title, action: nil, keyEquivalent: "")
+                    item.submenu = group
+                    submenu.addItem(item)
+                    groups[command.category] = group
+                    group.addItem(selectionMenuItem(command))
+                }
+            }
+            parent.submenu = submenu
+            menu.addItem(parent)
+        }
+        return menu
+    }
+
+    private func selectionMenuItem(_ command: PaletteCommand) -> NSMenuItem {
+        let item = NSMenuItem(title: command.title, action: #selector(runSelectionMenuItem(_:)), keyEquivalent: "")
+        item.representedObject = command.action
+        item.target = self
+        return item
+    }
+
+    @objc private func runSelectionMenuItem(_ sender: NSMenuItem) {
+        (sender.representedObject as? (@MainActor () -> Void))?()
+    }
+
     /// The buffer is LF-only. Paste and text drops fold CR / CRLF through a private copy of the
     /// pasteboard, so AppKit still does the insert (undo, smart insert, drop point) and the user's
     /// pasteboard is never rewritten. Without this, a CRLF save writes "\r\r\n".

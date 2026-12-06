@@ -37,6 +37,37 @@ enum FindPattern {
         matches(regex, in: text).map(\.range)
     }
 
+    /// Translate typed escapes before expanding capture groups, so captured text is never reinterpreted.
+    nonisolated static func replacementTemplate(_ input: String, regex: Bool) -> String {
+        let text = LineEnding.normalizeToLF(input)
+        guard regex, text.contains("\\") else { return text }
+        var result = ""
+        var characters = text.makeIterator()
+        while let character = characters.next() {
+            guard character == "\\" else {
+                result.append(character)
+                continue
+            }
+            guard let escaped = characters.next() else {
+                result += "\\\\"
+                break
+            }
+            switch escaped {
+            case "n": result += "\n"
+            case "t": result += "\t"
+            case "r":
+                result += "\n"
+                // Treat the two typed escapes \\r\\n as one editor newline.
+                var lookahead = characters
+                if lookahead.next() == "\\", lookahead.next() == "n" { characters = lookahead }
+            default:
+                result.append("\\")
+                result.append(escaped)
+            }
+        }
+        return result
+    }
+
     /// `text` with the matches at `ranges` replaced by the template (`$1`; `\$` for a dollar sign).
     nonisolated static func replacing(_ regex: NSRegularExpression, in text: NSString, ranges: [NSRange],
                                       template: String) -> String {

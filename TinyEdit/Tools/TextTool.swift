@@ -88,7 +88,11 @@ enum TextTool: String, CaseIterable, Identifiable, Sendable {
         case .uppercase: String(localized: "UPPERCASE")
         case .lowercase: String(localized: "lowercase")
         case .titleCase: String(localized: "Title Case")
-        case .camelCase, .pascalCase, .snakeCase, .constantCase, .kebabCase: englishTitle
+        case .camelCase: String(localized: "camelCase")
+        case .pascalCase: String(localized: "PascalCase")
+        case .snakeCase: String(localized: "snake_case")
+        case .constantCase: String(localized: "CONSTANT_CASE")
+        case .kebabCase: String(localized: "kebab-case")
         }
     }
 

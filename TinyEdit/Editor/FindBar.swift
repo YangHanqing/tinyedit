@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The find card, floating over the editor's top-right corner above any suggestion card. Typing searches
@@ -5,7 +6,7 @@ import SwiftUI
 /// card shows "current/total". Return finds the next, Shift-Return the previous, Escape closes.
 struct FindBar: View {
     @Environment(AppState.self) private var appState
-    @FocusState private var focus: Field?
+    @State private var focus: Field?
     private enum Field { case query, replacement }
 
     private static let fieldWidth: CGFloat = 244
@@ -33,7 +34,8 @@ struct FindBar: View {
             HStack(spacing: 6) {
                 IconButton(systemName: "chevron.right", help: String(localized: "Show Replace"), size: 10) {
                     find.showReplace.toggle()
-                    if find.showReplace { focus = .replacement } else if focus == .replacement { focus = .query }
+                    find.focusReplace = find.showReplace
+                    find.focusToken += 1
                 }
                 .rotationEffect(.degrees(find.showReplace ? 90 : 0))
                 .frame(width: Self.toggleWidth)
@@ -41,10 +43,10 @@ struct FindBar: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color.textTertiary)
-                    TextField("Find", text: $find.query)
-                        .textFieldStyle(.plain)
-                        .focused($focus, equals: .query)
-                        .onSubmit { appState.findNext() }
+                    FindInput(title: String(localized: "Find"), text: $find.query,
+                              focusToken: find.focusReplace ? nil : find.focusToken,
+                              onFocus: { updateFocus(.query, active: $0) }, onSubmit: { appState.findNext() },
+                              onShiftSubmit: { appState.findPrevious() })
                     OptionToggle(label: "Aa", help: String(localized: "Case sensitive"), isOn: $find.caseSensitive)
                     OptionToggle(label: ".*", help: String(localized: "Regular expression"), isOn: $find.regex)
                 }
@@ -68,10 +70,11 @@ struct FindBar: View {
                 HStack(spacing: 6) {
                     Color.clear.frame(width: Self.toggleWidth, height: 1)
                     FieldBox(focused: focus == .replacement, alert: false) {
-                        TextField("Replace", text: $find.replacement)
-                            .textFieldStyle(.plain)
-                            .focused($focus, equals: .replacement)
-                            .onSubmit { appState.replaceCurrent() }
+                        FindInput(title: String(localized: "Replace"), text: $find.replacement,
+                                  focusToken: find.focusReplace ? find.focusToken : nil, multiline: true,
+                                  onFocus: { updateFocus(.replacement, active: $0) }, onSubmit: { appState.replaceCurrent() })
+                            .toolTip(find.regex ? String(localized: #"Use \n for a newline, \t for a tab, or $1 for the first capture group."#)
+                                                : String(localized: "Press Option–Return to insert a newline."))
                     }
                     .frame(width: Self.fieldWidth)
                     CardButton("Replace", help: String(localized: "Replace"), prominent: false) { appState.replaceCurrent() }
@@ -86,8 +89,10 @@ struct FindBar: View {
         .onChange(of: find.query) { _, _ in appState.findQueryChanged() }
         .onChange(of: find.caseSensitive) { _, _ in appState.findQueryChanged() }
         .onChange(of: find.regex) { _, _ in appState.findQueryChanged() }
-        .onChange(of: find.focusToken) { _, _ in focus = find.focusReplace ? .replacement : .query }
-        .onAppear { focus = find.focusReplace ? .replacement : .query }
+    }
+
+    private func updateFocus(_ field: Field, active: Bool) {
+        if active { focus = field } else if focus == field { focus = nil }
     }
 
     @ViewBuilder private func counter(_ find: FindModel) -> some View {
@@ -121,6 +126,87 @@ struct FindBar: View {
         .opacity(0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// AppKit exposes the field editor so a keyboard command can select its text even when it already has focus.
+private struct FindInput: NSViewRepresentable {
+    let title: String
+    @Binding var text: String
+    let focusToken: Int?
+    var multiline = false
+    let onFocus: (Bool) -> Void
+    let onSubmit: () -> Void
+    var onShiftSubmit: (() -> Void)?
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
+        field.delegate = context.coordinator
+        field.placeholderString = title
+        field.setAccessibilityLabel(title)
+        field.isBezeled = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 12)
+        field.textColor = Theme.textPrimary
+        field.usesSingleLineMode = !multiline
+        field.maximumNumberOfLines = 1
+        field.cell?.isScrollable = true
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.input = self
+        if let editor = field.currentEditor() {
+            if editor.string != text { editor.string = text }
+        } else if field.stringValue != text {
+            field.stringValue = text
+        }
+        guard let focusToken, coordinator.appliedFocus != focusToken else { return }
+        DispatchQueue.main.async { [weak field, weak coordinator] in
+            guard let field, let coordinator, field.window != nil,
+                  coordinator.input.focusToken == focusToken, coordinator.appliedFocus != focusToken else { return }
+            coordinator.appliedFocus = focusToken
+            field.selectText(nil)
+            field.currentEditor()?.selectAll(nil)
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var input: FindInput
+        var appliedFocus: Int?
+
+        init(_ input: FindInput) { self.input = input }
+
+        func controlTextDidBeginEditing(_ notification: Notification) { input.onFocus(true) }
+        func controlTextDidEndEditing(_ notification: Notification) { input.onFocus(false) }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            input.text = field.currentEditor()?.string ?? field.stringValue
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if input.multiline,
+               commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) ||
+               (commandSelector == #selector(NSResponder.insertNewline(_:)) && NSApp.currentEvent?.modifierFlags.contains(.option) == true) {
+                textView.insertText("\n", replacementRange: textView.selectedRange())
+                return true
+            }
+            guard commandSelector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true, let previous = input.onShiftSubmit {
+                previous()
+            } else {
+                input.onSubmit()
+            }
+            return true
+        }
     }
 }
 

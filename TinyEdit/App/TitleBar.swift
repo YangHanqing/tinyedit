@@ -9,11 +9,13 @@ struct TitleBar: View {
 
     var body: some View {
         let buffer = appState.selectedBuffer
+        let suggestion = appState.primarySelectionAction
         ZStack(alignment: .trailing) {
             TitleBarDragArea()
             title(buffer)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, Self.sideInset)
+                .padding(.leading, Self.sideInset)
+                .padding(.trailing, Self.sideInset + (suggestion == nil ? 0 : 150))
                 .allowsHitTesting(false)   // clicks on the title reach the drag area beneath
             HStack(spacing: 2) {
                 if !appState.folders.isEmpty {
@@ -32,6 +34,22 @@ struct TitleBar: View {
                     TitleBarButton(symbol: appState.previewVisible ? "eye.fill" : "eye",
                                    help: String(localized: "Markdown Preview (⇧⌘V)"),
                                    active: appState.previewVisible) { appState.togglePreview() }
+                }
+                if let suggestion {
+                    Button(action: suggestion.action) {
+                        Text(verbatim: suggestion.title)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.textSecondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .frame(maxWidth: 144)
+                            .frame(height: 22)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressedOpacityStyle())
+                    .fixedSize()
+                    .toolTip(suggestion.title)
                 }
                 TitleBarButton(symbol: "command", help: String(localized: "Command Palette (⇧⌘P)"), active: false) {
                     appState.togglePalette()

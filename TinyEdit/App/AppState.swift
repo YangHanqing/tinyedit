@@ -59,6 +59,7 @@ final class AppState {
     var diff: DiffSession?
     /// Set when the palette opens: what the tools would find in the text they would run on.
     var paletteInsights: ToolInsights?
+    var selectionActions: SelectionActions?
     /// The palette was opened with text selected, so the tools run on the selection.
     var paletteOnSelection = false
     var launchGateOpen = false
@@ -140,6 +141,7 @@ final class AppState {
     @ObservationIgnored var jsonCaretTask: Task<Void, Never>?
     /// Decoding or downloading the picture for `jsonValueCard`.
     @ObservationIgnored var jsonValueTask: Task<Void, Never>?
+    @ObservationIgnored var selectionActionsTask: Task<Void, Never>?
     @ObservationIgnored var paletteInsightsTask: Task<Void, Never>?
     @ObservationIgnored var selectionStatsBufferID: UUID?
     @ObservationIgnored var toastTask: Task<Void, Never>?
@@ -182,6 +184,7 @@ final class AppState {
             self?.setFindCounts(count, current, capped)
         }
         highlight.onRegionRepainted = { [weak self] store, region in self?.findMatches.restore(in: region, store: store) }
+        host.textView.selectionMenuItems = { [weak self] in self?.selectionMenuItems() }
         host.onSelectionChange = { [weak self] store in self?.selectionChanged(store) }
         host.onStoreActivated = { [weak self] store in
             guard let self, let b = self.session.buffers[store.id], self.session.selectedBufferID == store.id else { return }
@@ -393,6 +396,7 @@ final class AppState {
                                delay: store.length <= HighlightPolicy.promptLimit ? .zero : .milliseconds(200))
             schedulePreview()
             refreshFindMatches(delay: .milliseconds(150))
+            refreshSelectionActions(store)
         }
         // Hide a paste-decode card on the first real edit. A paste itself is not one: recognition
         // runs when paste returns, and a keystroke that finds the card already hidden writes nothing.
@@ -467,6 +471,7 @@ final class AppState {
     private func selectionChanged(_ store: BufferTextStore) {
         refreshStatus(for: store)
         refreshSelectionStats(store)
+        refreshSelectionActions(store)
         refreshJSONCaret(store)
         if find.visible { findMatches.selectionChanged(store) }
     }
@@ -630,6 +635,8 @@ final class AppState {
         session.buffers[id]?.language = language
         if let store = stores[id] {
             highlight.schedule(store: store, language: language, delay: .zero)
+            if selectionActions != nil { selectionActions = nil }
+            refreshSelectionActions(store)
         }
         if session.selectedBufferID == id { host.textView.refreshInlineCalculation() }
         schedulePreview(delay: .zero)

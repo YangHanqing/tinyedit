@@ -14,6 +14,10 @@ struct CurlCommand: Equatable, Sendable {
     var url: URL
     var headers: [Header] = []
     var body: Data?
+    var resolve: [String] = []
+    var connectTo: [String] = []
+
+    var routeOptions: [String] { resolve.map { "--resolve " + $0 } + connectTo.map { "--connect-to " + $0 } }
     /// `-L`. curl does not follow redirects without it, so neither does the request.
     var followRedirects = false
     /// `-m` / `--max-time`, seconds.
@@ -45,6 +49,19 @@ struct CurlCommand: Equatable, Sendable {
         return after == nil || after!.isWhitespace || after == "\\"
     }
 
+    /// libcurl skips malformed connect-to entries, which could silently send to the original destination.
+    private static func validConnectTo(_ value: String) -> Bool {
+        let host = #"(?:\[[0-9A-Fa-f:.]+(?:%[A-Za-z0-9_.-]+)?\]|[A-Za-z0-9_.-]*)"#
+        let pattern = "^" + host + #":([0-9]{0,5}):"# + host + #":([0-9]{0,5})$"#
+        let text = value as NSString
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: value, range: NSRange(location: 0, length: text.length)) else { return false }
+        return (1...2).allSatisfy { index in
+            let port = text.substring(with: match.range(at: index))
+            return port.isEmpty || Int(port).map { (1...65_535).contains($0) } == true
+        }
+    }
+
     /// The command the caret is in: the caret's line plus the lines joined to it by a trailing `\`. `nil` when that
     /// block does not start with `curl`.
     static func commandRange(around location: Int, in text: NSString) -> NSRange? {
@@ -72,7 +89,7 @@ struct CurlCommand: Equatable, Sendable {
 
     private enum Option {
         case request, header, data(DataKind), json, form(literal: Bool), user, cookie, userAgent, referer
-        case maxTime, url, range, bearer
+        case maxTime, url, range, bearer, resolve, connectTo
         /// Takes a value that changes nothing here (`-o`, `-w`, `--retry`, …).
         case ignoredValue
         /// Takes a value and cannot be honored (`-x`, `--cacert`, …).
@@ -114,7 +131,7 @@ struct CurlCommand: Equatable, Sendable {
         "upload-file": .unsupportedValue, "proxy": .unsupportedValue, "proxy-user": .unsupportedValue,
         "cert": .unsupportedValue, "key": .unsupportedValue, "cacert": .unsupportedValue, "capath": .unsupportedValue,
         "pinnedpubkey": .unsupportedValue, "ciphers": .unsupportedValue, "config": .unsupportedValue,
-        "resolve": .unsupportedValue, "connect-to": .unsupportedValue, "interface": .unsupportedValue,
+        "resolve": .resolve, "connect-to": .connectTo, "interface": .unsupportedValue,
         "unix-socket": .unsupportedValue, "abstract-unix-socket": .unsupportedValue, "dns-servers": .unsupportedValue,
         "doh-url": .unsupportedValue, "local-port": .unsupportedValue, "aws-sigv4": .unsupportedValue,
         "request-target": .unsupportedValue, "continue-at": .unsupportedValue, "quote": .unsupportedValue,
@@ -145,6 +162,8 @@ struct CurlCommand: Equatable, Sendable {
         var cookies: [String] = []
         var get = false
         var head = false
+        var resolve: [String] = []
+        var connectTo: [String] = []
         var follow = false
         var maxTime: TimeInterval?
         var unsupported: String?
@@ -228,6 +247,14 @@ struct CurlCommand: Equatable, Sendable {
             case .referer: headers.append(Header(name: "Referer", value: value))
             case .maxTime: maxTime = TimeInterval(value).flatMap { $0 > 0 ? $0 : nil }
             case .url: urls.append(value)
+            case .resolve, .connectTo:
+                guard !value.isEmpty, value.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) else { return reject(written) }
+                if case .resolve = option {
+                    resolve.append(value)  // libcurl validates the address list before connecting.
+                } else {
+                    guard CurlCommand.validConnectTo(value) else { return reject(written) }
+                    connectTo.append(value)
+                }
             case .range: headers.append(Header(name: "Range", value: "bytes=" + value))
             case .bearer: headers.append(Header(name: "Authorization", value: "Bearer " + value))
             case .ignoredValue, .ignored: break
@@ -370,7 +397,7 @@ struct CurlCommand: Equatable, Sendable {
                 // URLSession does not send a body with GET or HEAD.
                 unsupported = "-X \(method)"
             }
-            return CurlCommand(method: method, url: url, headers: headers, body: body, followRedirects: follow,
+            return CurlCommand(method: method, url: url, headers: headers, body: body, resolve: resolve, connectTo: connectTo, followRedirects: follow,
                                maxTime: maxTime, unsupported: unsupported)
         }
     }
@@ -460,6 +487,7 @@ struct CurlSummary: Equatable, Sendable {
     var bodyBytes: Int
     var bodyKind: BodyKind?
     var unsupported: String?
+    var routeOptions: [String]
 
     init(_ command: CurlCommand) {
         method = command.method
@@ -491,6 +519,7 @@ struct CurlSummary: Equatable, Sendable {
             }
         }
         unsupported = command.unsupported
+        routeOptions = command.routeOptions
     }
 }
 

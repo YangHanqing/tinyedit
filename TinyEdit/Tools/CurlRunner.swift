@@ -195,35 +195,25 @@ enum CurlRunner {
 
 /// Stops at a redirect unless the command had `-L`; with `-L`, automatically follows only same-origin
 /// `http`/`https` redirects without HTTPS→HTTP downgrade so credentials and cookies are never forwarded cross-origin.
-private final class RedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
+final class RedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     let follow: Bool
-    let originScheme: String
-    let originHost: String
-    let originPort: Int
+    let originURL: URL
 
     init(follow: Bool, originURL: URL) {
         self.follow = follow
-        let scheme = originURL.scheme?.lowercased() ?? ""
-        self.originScheme = scheme
-        self.originHost = originURL.host?.lowercased() ?? ""
-        self.originPort = originURL.port ?? (scheme == "https" ? 443 : 80)
+        self.originURL = originURL
+    }
+
+    static func sameOrigin(_ target: URL, _ origin: URL) -> Bool {
+        guard let scheme = target.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              scheme == origin.scheme?.lowercased(), target.host?.lowercased() == origin.host?.lowercased() else { return false }
+        let defaultPort = scheme == "https" ? 443 : 80
+        return (target.port ?? defaultPort) == (origin.port ?? defaultPort)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard follow, let nextURL = request.url,
-              let scheme = nextURL.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-            completionHandler(nil)
-            return
-        }
-        // Never downgrade HTTPS to HTTP, and do not automatically follow cross-origin redirects with request headers.
-        if originScheme == "https" && scheme != "https" {
-            completionHandler(nil)
-            return
-        }
-        let nextHost = nextURL.host?.lowercased() ?? ""
-        let nextPort = nextURL.port ?? (scheme == "https" ? 443 : 80)
-        guard scheme == originScheme, nextHost == originHost, nextPort == originPort else {
+        guard follow, let nextURL = request.url, Self.sameOrigin(nextURL, originURL) else {
             completionHandler(nil)
             return
         }

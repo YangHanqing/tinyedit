@@ -18,7 +18,7 @@ settings:
   base:
     # Shared by the app and its Quick Look extension, which must carry the same version.
     # The patch number goes up with each feature.
-    MARKETING_VERSION: "0.8.2"
+    MARKETING_VERSION: "0.8.3"
     # yyyyMMddHHmm. scripts/install.sh stamps the minute it builds.
     CURRENT_PROJECT_VERSION: "202611071507"
     SWIFT_VERSION: "5.0"
@@ -55,10 +55,12 @@ targets:
     dependencies:
       - target: TinyEditQuickLook
       - target: TinyEditFinder
+      - sdk: libcurl.tbd
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.hqyang.tinyedit
         PRODUCT_NAME: TinyEdit
+        SWIFT_OBJC_BRIDGING_HEADER: TinyEdit/Tools/CurlSystem.h
         ENABLE_APP_SANDBOX: YES
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: TinyEdit/TinyEdit.entitlements
