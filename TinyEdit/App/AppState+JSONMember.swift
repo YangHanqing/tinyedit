@@ -59,28 +59,26 @@ extension AppState {
             return setJSONCaret(nil)
         }
         let selection = store.viewState.selection
-        let ns = store.textStorage.mutableString
         let generation = store.generation
         let needsMarks = store.jsonMarks?.generation != generation
         if store.length <= JSONLocator.synchronousLimit {
-            let units = JSONLocator.units(of: ns)
-            setJSONCaret(JSONLocator.member(around: selection, in: units).map { JSONCaretInfo($0, in: units) })
+            let units = JSONLocator.units(of: store.textStorage.mutableString)
             let context = JSONLocator.context(around: selection, in: units, collectMarks: needsMarks)
-            jsonContainerSize = context.size
+            setJSONCaret(context.member.map { JSONCaretInfo($0, in: units) }, containerSize: context.size)
             if needsMarks { setJSONMarks(context.marks, generation: generation, store: store) }
             return
         }
         jsonCaretTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(120))
             guard let self, !Task.isCancelled, store.generation == generation else { return }
-            let units = JSONLocator.units(of: ns)
+            let text = store.logicalString()
             let (info, context) = await Task.detached(priority: .userInitiated) {
-                (JSONLocator.member(around: selection, in: units).map { JSONCaretInfo($0, in: units) },
-                 JSONLocator.context(around: selection, in: units, collectMarks: needsMarks))
+                let units = Array(text.utf16)
+                let context = JSONLocator.context(around: selection, in: units, collectMarks: needsMarks)
+                return (context.member.map { JSONCaretInfo($0, in: units) }, context)
             }.value
             guard !Task.isCancelled, store.generation == generation else { return }
-            self.setJSONCaret(info)
-            self.jsonContainerSize = context.size
+            self.setJSONCaret(info, containerSize: context.size)
             if needsMarks { self.setJSONMarks(context.marks, generation: generation, store: store) }
         }
     }
@@ -117,13 +115,13 @@ extension AppState {
         guard let store = activeStore, NSMaxRange(valueRange) <= store.length else { return false }
         host.textView.setSelectedRange(NSRange(location: valueRange.location + 1, length: 0))
         guard let found = currentJSONMember(), found.member.valueRange == valueRange else { return false }
-        setJSONCaret(JSONCaretInfo(found.member, in: found.units))
+        setJSONCaret(JSONCaretInfo(found.member, in: found.units), containerSize: jsonContainerSize)
         return true
     }
 
     /// A value card stays only while the caret is on the member it was opened for.
-    func setJSONCaret(_ info: JSONCaretInfo?) {
-        if info == nil { jsonContainerSize = nil }
+    func setJSONCaret(_ info: JSONCaretInfo?, containerSize: JSONContainerSize? = nil) {
+        if containerSize != jsonContainerSize { jsonContainerSize = containerSize }
         if info != jsonCaret { jsonCaret = info }
         if let card = jsonValueCard, info?.path != card.path || card.bufferID != session.selectedBufferID {
             dismissJSONValueCard()

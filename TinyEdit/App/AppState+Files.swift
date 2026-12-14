@@ -496,11 +496,33 @@ extension AppState {
     }
 
     /// File ▸ Close Tab (⌘W). The menu replaces the standard Close, so another window in front (Settings) is
-    /// closed here, and a hidden editor loses no tab it does not show.
+    /// closed here, and a hidden editor loses no tab it does not show. When only a blank Untitled tab remains,
+    /// closing it closes the window (hides the main window, closes a secondary one) instead of replacing the
+    /// empty tab with another empty one.
     func closeTabOrFrontWindow() {
         if let key = NSApp.keyWindow, key !== window { return key.performClose(nil) }
         guard window?.isVisible == true else { return }
+        if shouldCloseWindowOnCloseTab {
+            if isMain {
+                hideWindow(window)
+            } else {
+                Workspaces.shared.closeWindow(window)
+            }
+            return
+        }
         closeSelectedTab()
+    }
+
+    private var shouldCloseWindowOnCloseTab: Bool {
+        guard launchGateOpen, !transferring, !closing, diff == nil,
+              session.tabOrder.count == 1,
+              let id = session.tabOrder.first, id == session.selectedBufferID,
+              !savingIDs.contains(id),
+              imageTextJobs[id] == nil, curlJobs[id] == nil,
+              let buffer = session.buffers[id],
+              buffer.isUntitled, !buffer.titleIsCustom, !buffer.isPinned, buffer.saveDirectory == nil,
+              (stores[id]?.length ?? 1) == 0 else { return false }
+        return true
     }
 
     func closeTab(_ id: UUID) {

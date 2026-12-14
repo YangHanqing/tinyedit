@@ -204,4 +204,59 @@ final class WorkspaceTests: XCTestCase {
         await dispose(a)
         await dispose(b)
     }
+
+    func testCloseTabClosesWindowWhenOnlyBlankUntitledRemains() async throws {
+        let ws = Workspaces.shared
+        ws.start()
+        await ws.main.restoreTask?.value
+        let mainWasVisible = ws.main.window?.isVisible == true
+        ws.main.hideWindow(ws.main.window)
+        defer { if mainWasVisible { ws.main.showWindow() } }
+
+        // Secondary window: ⌘W closes a file tab to a blank Untitled, and a second ⌘W closes the window.
+        let secondary = await window()
+        let file = secondary.root.appendingPathComponent("note.txt")
+        try "hello".write(to: file, atomically: true, encoding: .utf8)
+        await secondary.openURLsAsync([file])
+        secondary.showWindow()
+        secondary.closeTabOrFrontWindow()
+        for _ in 0..<40 where secondary.session.orderedBuffers.map(\.isUntitled) != [true] {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(secondary.session.orderedBuffers.map(\.isUntitled), [true])
+        XCTAssertTrue(ws.windows.contains { $0 === secondary })
+        XCTAssertTrue(secondary.window?.isVisible == true)
+
+        secondary.closeTabOrFrontWindow()
+        for _ in 0..<40 where ws.windows.contains(where: { $0 === secondary }) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(ws.windows.contains { $0 === secondary })
+
+        // Main window: ⌘W closes a file tab to a blank Untitled, and a second ⌘W hides the window.
+        let mainRoot = FileManager.default.temporaryDirectory.appendingPathComponent("tinyedit-close-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: mainRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: mainRoot) }
+        let main = AppState(root: mainRoot, autoRestore: false)
+        await main.restore()
+        let mainFile = mainRoot.appendingPathComponent("main.txt")
+        try "hello".write(to: mainFile, atomically: true, encoding: .utf8)
+        await main.openURLsAsync([mainFile])
+        let mainWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        main.window = mainWindow
+        mainWindow.orderFront(nil)
+        defer { mainWindow.orderOut(nil) }
+
+        main.closeTabOrFrontWindow()
+        for _ in 0..<40 where main.session.orderedBuffers.map(\.isUntitled) != [true] {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(main.session.orderedBuffers.map(\.isUntitled), [true])
+        XCTAssertTrue(mainWindow.isVisible)
+
+        main.closeTabOrFrontWindow()
+        XCTAssertFalse(mainWindow.isVisible)
+        XCTAssertEqual(main.session.tabOrder.count, 1)
+    }
 }

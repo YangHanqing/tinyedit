@@ -109,14 +109,15 @@ enum JSONLocator {
     static func member(around range: NSRange, in u: [UInt16]) -> JSONMember? {
         guard range.location >= 0, NSMaxRange(range) <= u.count else { return nil }
         var scanner = Scanner(u: u, target: range)
-        return scanner.run()
+        scanner.run()
+        return scanner.member
     }
 
     /// Every value the editor marks, in document order, up to `limit`. The same tolerant pass as
     /// `member(around:)`, so each mark is the member a caret inside it finds.
     static func valueMarks(in u: [UInt16], limit: Int = 2_000) -> [JSONValueMark] {
         var scanner = Scanner(u: u, target: nil, markLimit: limit)
-        _ = scanner.run()
+        scanner.run()
         // Preserve document order for the editor decorations.
         return scanner.marks.sorted { $0.valueRange.location < $1.valueRange.location }
     }
@@ -124,12 +125,11 @@ enum JSONLocator {
     /// Count the nearest enclosing container, including single-line and unfinished JSON. The count
     /// is independent of the editor mark limit. Collect marks in the same pass after a document edit.
     static func context(around range: NSRange, in u: [UInt16], collectMarks: Bool = false)
-        -> (marks: [JSONValueMark], size: JSONContainerSize?) {
-        guard range.location >= 0, NSMaxRange(range) <= u.count else { return ([], nil) }
-        var scanner = Scanner(u: u, target: nil, markLimit: collectMarks ? 2_000 : 0)
-        scanner.sizeTarget = range
-        _ = scanner.run()
-        return (scanner.marks.sorted { $0.valueRange.location < $1.valueRange.location }, scanner.containerSize)
+        -> (member: JSONMember?, marks: [JSONValueMark], size: JSONContainerSize?) {
+        guard range.location >= 0, NSMaxRange(range) <= u.count else { return (nil, [], nil) }
+        var scanner = Scanner(u: u, target: range, markLimit: collectMarks ? 2_000 : 0, collectSize: true)
+        scanner.run()
+        return (scanner.member, scanner.marks.sorted { $0.valueRange.location < $1.valueRange.location }, scanner.containerSize)
     }
 
     /// The value as it is useful on its own: a string decoded, an object or array as written but
@@ -243,30 +243,36 @@ enum JSONLocator {
         var key: (range: NSRange, quoted: Bool)?
         var afterColon = false
         var index = 0
-        /// Members or elements completed so far; counted only when collecting marks.
+        /// Members or elements completed so far, when tracking container sizes.
         var count = 0
     }
 
     private struct Scanner {
         let u: [UInt16]
-        /// Nil collects `marks` over the whole text instead of finding one member.
+        /// The selection to locate, independent of whether the scan collects marks.
         let target: NSRange?
         var frames: [Frame] = []
         let markLimit: Int
         var marks: [JSONValueMark] = []
-        var sizeTarget: NSRange?
+        let collectSize: Bool
+        var member: JSONMember?
         var containerSize: JSONContainerSize?
 
-        init(u: [UInt16], target: NSRange?, markLimit: Int = 0) {
+        init(u: [UInt16], target: NSRange?, markLimit: Int = 0, collectSize: Bool = false) {
             self.u = u
             self.target = target
             self.markLimit = markLimit
+            self.collectSize = collectSize
         }
 
-        mutating func run() -> JSONMember? {
+        private var finished: Bool {
+            member != nil && (!collectSize || containerSize != nil) && marks.count == markLimit
+        }
+
+        mutating func run() {
             let n = u.count
             var i = 0
-            while i < n {
+            while i < n, !finished {
                 let c = u[i]
                 switch c {
                 case 0x20, 0x09, 0x0A, 0x0D:
@@ -279,7 +285,7 @@ enum JSONLocator {
                     guard let f = frames.popLast() else { continue }
                     let r = NSRange(location: f.start, length: i - f.start)
                     recordSize(f, r)
-                    if let m = complete(r, f.isObject ? .object : .array) { return m }
+                    complete(r, f.isObject ? .object : .array)
                 case 0x3A:   // :
                     if frames.last?.isObject == true { frames[frames.count - 1].afterColon = true }
                     i += 1
@@ -303,7 +309,7 @@ enum JSONLocator {
                     if i < n, u[i] == 0x22 { i += 1 }
                     let r = NSRange(location: start, length: i - start)
                     if expectsKey { frames[frames.count - 1].key = (r, true) }
-                    else if let m = complete(r, .string) { return m }
+                    else { complete(r, .string) }
                 case 0x2F where i + 1 < n && (u[i + 1] == 0x2F || u[i + 1] == 0x2A):
                     i = skipComment(from: i)
                 default:
@@ -312,25 +318,23 @@ enum JSONLocator {
                     if i == start { i += 1 }   // a lone `/`
                     let r = NSRange(location: start, length: i - start)
                     if expectsKey { frames[frames.count - 1].key = (r, false) }
-                    else if let m = complete(r, .scalar) { return m }
+                    else { complete(r, .scalar) }
                 }
             }
             // Unclosed containers end at the end of the text.
-            while let f = frames.popLast() {
-                recordSize(f, NSRange(location: f.start, length: n - f.start))
-                if let m = complete(NSRange(location: f.start, length: n - f.start), f.isObject ? .object : .array) {
-                    return m
-                }
+            while !finished, let f = frames.popLast() {
+                let range = NSRange(location: f.start, length: n - f.start)
+                recordSize(f, range)
+                complete(range, f.isObject ? .object : .array)
             }
-            return nil
         }
 
         /// Containers complete innermost first. Include their key so a caret on an object/array
         /// property's name shows that property's count, while scalar values show their parent's count.
         private mutating func recordSize(_ f: Frame, _ r: NSRange) {
-            guard containerSize == nil, let sizeTarget else { return }
+            guard collectSize, containerSize == nil, let target else { return }
             let start = frames.last?.isObject == true ? (frames.last?.key?.range.location ?? r.location) : r.location
-            guard start <= sizeTarget.location, NSMaxRange(sizeTarget) <= NSMaxRange(r) else { return }
+            guard start <= target.location, NSMaxRange(target) <= NSMaxRange(r) else { return }
             containerSize = JSONContainerSize(count: f.count, isObject: f.isObject)
         }
 
@@ -357,34 +361,31 @@ enum JSONLocator {
             }
         }
 
-        /// A value ended in the innermost open container. Returns it if it is the member wanted;
-        /// members end innermost first, so the first match is the innermost.
-        private mutating func complete(_ value: NSRange, _ kind: JSONMember.Kind) -> JSONMember? {
-            guard let last = frames.indices.last else { return nil }
+        /// A value ended in the innermost open container. The first matching member is the innermost.
+        private mutating func complete(_ value: NSRange, _ kind: JSONMember.Kind) {
+            guard let last = frames.indices.last else { return }
             let frame = frames[last]
             if frame.isObject {
                 frames[last].key = nil
                 frames[last].afterColon = false
             }
             let keyRange = frame.isObject ? frame.key?.range : nil
-            guard !frame.isObject || keyRange != nil else { return nil }
-            guard let target else {
-                frames[last].count += 1
-                if marks.count < markLimit, let mark = markKind(value, kind, in: frame) {
-                    marks.append(JSONValueMark(valueRange: value, kind: mark))
-                }
-                return nil
+            guard !frame.isObject || keyRange != nil else { return }
+            if collectSize { frames[last].count += 1 }
+            if marks.count < markLimit, let mark = markKind(value, kind, in: frame) {
+                marks.append(JSONValueMark(valueRange: value, kind: mark))
             }
+            guard member == nil, let target else { return }
             let start = keyRange?.location ?? value.location
             guard start <= target.location, NSMaxRange(target) <= NSMaxRange(value),
-                  let own = step(in: frame) else { return nil }
+                  let own = step(in: frame) else { return }
             var path: [JSONMember.Step] = []
             for f in frames.dropLast() {
-                guard let s = step(in: f) else { return nil }
+                guard let s = step(in: f) else { return }
                 path.append(s)
             }
             path.append(own)
-            return JSONMember(path: path, keyRange: keyRange, valueRange: value, kind: kind)
+            member = JSONMember(path: path, keyRange: keyRange, valueRange: value, kind: kind)
         }
 
         /// `JSONValueInsight.markKind` for this value. Numbers are read only at timestamp lengths. Strings are

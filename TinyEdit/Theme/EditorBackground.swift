@@ -76,7 +76,7 @@ final class EditorBackgroundClipView: NSClipView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// Current line, bracket pair, occurrences and indent guides, beneath the transparent text view.
+    /// Editor decorations beneath the transparent text view.
     var decorations = EditorDecorations() {
         didSet { if decorations != oldValue { needsDisplay = true } }
     }
@@ -89,6 +89,8 @@ final class EditorBackgroundClipView: NSClipView {
         result.currentLine = decorations.currentLine.map { convert($0, from: documentView) }
         result.occurrences = decorations.occurrences.map { convert($0, from: documentView) }
         result.brackets = decorations.brackets.map { convert($0, from: documentView) }
+        result.findMatches = decorations.findMatches.map { convert($0, from: documentView) }
+        result.currentFindMatch = decorations.currentFindMatch.map { convert($0, from: documentView) }
         result.valueMarks = decorations.valueMarks.map { mark in
             var m = mark
             m.rect = convert(mark.rect, from: documentView)

@@ -183,7 +183,6 @@ final class AppState {
         findMatches.onCountsChanged = { [weak self] count, current, capped in
             self?.setFindCounts(count, current, capped)
         }
-        highlight.onRegionRepainted = { [weak self] store, region in self?.findMatches.restore(in: region, store: store) }
         host.textView.selectionMenuItems = { [weak self] in self?.selectionMenuItems() }
         host.onSelectionChange = { [weak self] store in self?.selectionChanged(store) }
         host.onStoreActivated = { [weak self] store in
@@ -272,7 +271,6 @@ final class AppState {
     func makeStore(for buffer: EditorBuffer, text: String) -> BufferTextStore {
         let store = BufferTextStore(id: buffer.id, text: text, settings: settings)
         store.onCharactersEdited = { [weak self] s in self?.characterEdited(s) }
-        store.onEditRange = { [weak self] s, range, delta in self?.findMatches.noteEdit(in: s, editedRange: range, delta: delta) }
         store.onLineIndexUpdated = { [weak self, weak store] in
             self?.host.refreshRuler()
             if let store { self?.refreshStatus(for: store) }   // the indent guess may have changed

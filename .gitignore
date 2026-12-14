@@ -8,6 +8,7 @@ DerivedData/
 # Local planning, design drafts and agent configuration
 /docs/
 /design/
+/handoff.md
 # AGENTS.md holds the agent guidance; CLAUDE.md only imports it (@AGENTS.md)
 AGENTS.md
 AGENTS.local.md

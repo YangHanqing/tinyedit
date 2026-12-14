@@ -16,8 +16,6 @@ final class HighlightController {
     /// The buffer currently highlighted in windowed (2–5 MB) mode, so scroll only re-schedules for it.
     private var windowedStoreID: UUID?
     var onNote: ((String) -> Void)?
-    /// Every rendering attribute in this range was cleared (find matches too); called after the new colors are on.
-    var onRegionRepainted: ((BufferTextStore, NSRange) -> Void)?
 
     init(host: EditorTextHost) { self.host = host }
 
@@ -68,7 +66,8 @@ final class HighlightController {
             windowedStoreID = nil
         }
         // A small document is recolored as it is typed, so its scan must not wait behind background work.
-        let spans = await Task.detached(priority: size <= HighlightPolicy.promptLimit ? .userInitiated : .utility) {
+        let priority: TaskPriority = store.length <= HighlightPolicy.promptLimit ? .userInitiated : .utility
+        let spans = await Task.detached(priority: priority) {
             SyntaxHighlighter.spans(language: language, text: text, limit: limit)
         }.value
         guard !Task.isCancelled, host.activeStore === store, store.highlightToken == token else { return }
@@ -105,7 +104,7 @@ final class HighlightController {
     }
 
     /// Clears `region` with `setRenderingAttributes`, which unlike removing an attribute does not cost
-    /// per colored run, then adds back the spans that touch it and lets the find matches do the same.
+    /// per colored run, then adds back the spans that touch it.
     private func repaint(_ spans: [HighlightSpan], in region: NSRange, store: BufferTextStore, host: EditorTextHost) {
         let lm = host.layoutManager
         let cs = store.contentStorage
@@ -118,7 +117,6 @@ final class HighlightController {
             guard r.location >= 0, r.length > 0, let tr = cs.textRange(for: r) else { continue }
             lm.addRenderingAttribute(.foregroundColor, value: span.kind.color, for: tr)
         }
-        onRegionRepainted?(store, region)
         host.redrawVisibleText()
     }
 }

@@ -289,6 +289,7 @@ final class EditorTextView: NSTextView {
         didSet { if decorationOptions != oldValue { setNeedsOverlays() } }
     }
     /// Receives what the clip view paints beneath the text; set by the host.
+    var findHighlights: ((NSRange) -> (ranges: ArraySlice<NSRange>, current: Int?))?
     var onDecorationsChanged: ((EditorDecorations) -> Void)?
     private var lastDecorations = EditorDecorations()
 

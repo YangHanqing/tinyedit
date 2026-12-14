@@ -78,6 +78,8 @@ struct EditorDecorations: Equatable {
     var brackets: [NSRect] = []
     /// Other occurrences of the selected text on screen.
     var occurrences: [NSRect] = []
+    var findMatches: [NSRect] = []
+    var currentFindMatch: [NSRect] = []
     var guides: [Guide] = []
     var valueMarks: [ValueMark] = []
     /// The font of the time marks' text.
@@ -105,13 +107,34 @@ extension EditorTextView {
         var fragments: [(start: Int, fragment: NSTextLayoutFragment)] = []
         if text.length > 0, let first = lm.textLayoutFragment(for: CGPoint(x: 0, y: max(visible.minY - origin.y, 0))) {
             lm.enumerateTextLayoutFragments(from: first.rangeInElement.location, options: [.ensuresLayout]) { fragment in
-                if origin.y + fragment.layoutFragmentFrame.minY > visible.maxY { return false }
+                if origin.y + fragment.layoutFragmentFrame.minY >= visible.maxY { return false }
                 fragments.append((cs.offset(from: doc, to: fragment.rangeInElement.location), fragment))
                 return true
             }
         }
         let visibleStart = fragments.first?.start ?? 0
         let visibleEnd = fragments.last.map { $0.start + cs.offset(from: $0.fragment.rangeInElement.location, to: $0.fragment.rangeInElement.endLocation) } ?? 0
+
+        if let findHighlights, let first = fragments.first, let last = fragments.last,
+           let firstLine = first.fragment.textLineFragments.first(where: {
+               origin.y + first.fragment.layoutFragmentFrame.minY + $0.typographicBounds.maxY > visible.minY
+           }),
+           let lastLine = last.fragment.textLineFragments.last(where: {
+               origin.y + last.fragment.layoutFragmentFrame.minY + $0.typographicBounds.minY < visible.maxY
+           }) {
+            let start = first.start + firstLine.characterRange.location
+            let end = min(text.length, last.start + NSMaxRange(lastLine.characterRange))
+            if end > start {
+                let range = NSRange(location: start, length: end - start)
+                let (matches, current) = findHighlights(range)
+                for index in matches.indices {
+                    let clipped = NSIntersectionRange(matches[index], range)
+                    let rects = segmentRects(clipped, lm: lm, cs: cs, origin: origin).filter { $0.intersects(visible) }
+                    if index == current { result.currentFindMatch += rects }
+                    else { result.findMatches += rects }
+                }
+            }
+        }
 
         if decorationOptions.currentLine, caretOnly {
             result.currentLine = caretLineRect(sel.location, text: text, fragments: fragments, origin: origin, lineHeight: lineHeight)
@@ -322,7 +345,7 @@ extension EditorTextView {
     }
 }
 
-private extension Array {
+extension Array {
     /// The first index whose element satisfies `predicate`, which is false then true across the array.
     func partitioningIndex(where predicate: (Element) -> Bool) -> Int {
         var lo = 0, hi = count
@@ -364,6 +387,14 @@ enum EditorDecorationDrawing {
         for r in d.occurrences where r.intersects(dirtyRect) {
             Theme.occurrenceHighlight.setFill()
             NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
+        }
+        if !d.findMatches.isEmpty {
+            Theme.findMatch.setFill()
+            for r in d.findMatches where r.intersects(dirtyRect) { r.fill() }
+        }
+        if !d.currentFindMatch.isEmpty {
+            Theme.findMatchCurrent.setFill()
+            for r in d.currentFindMatch where r.intersects(dirtyRect) { r.fill() }
         }
         for mark in d.valueMarks where mark.rect.intersects(dirtyRect) {
             drawValueMark(mark, font: d.markFont)

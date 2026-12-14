@@ -123,6 +123,45 @@ final class AppStateIntegrationTests: XCTestCase {
         XCTAssertEqual(a.session.buffers[id]?.conflict, ConflictState.none)
     }
 
+    func testFindHighlightsFollowViewportAndClearWhenSearchCloses() async throws {
+        let a = await launch()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = a.host.scrollView
+        a.host.activate(try XCTUnwrap(a.activeStore), settings: a.settings)
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        let textView = a.host.textView
+        let line = "let value = 42 // needle\n"
+        type(String(repeating: line, count: 12_000), into: a)
+        a.setLanguage(.swift)
+        window.layoutIfNeeded()
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        a.host.reveal(offset: 0)
+        a.showFind(replace: false)
+        a.find.query = "needle"
+        a.findQueryChanged()
+        await waitUntil { a.find.capped && !textView.currentDecorations.currentFindMatch.isEmpty }
+        XCTAssertEqual(a.find.matchCount, 9_999)
+        let first = try XCTUnwrap(textView.currentDecorations.currentFindMatch.first)
+        XCTAssertTrue(first.intersects(textView.visibleRect))
+        XCTAssertFalse(textView.currentDecorations.findMatches.isEmpty)
+
+        let farOffset = line.utf16.count * 600
+        a.host.reveal(offset: farOffset)
+        await waitUntil { textView.currentDecorations.findMatches.first.map { $0.minY > first.maxY } == true }
+        let far = try XCTUnwrap(textView.currentDecorations.findMatches.first)
+        XCTAssertGreaterThan(far.minY, first.maxY)
+        XCTAssertTrue(far.intersects(textView.visibleRect))
+        XCTAssertTrue(textView.currentDecorations.currentFindMatch.isEmpty)
+        XCTAssertEqual(a.find.matchCount, 9_999)
+
+        a.hideFind()
+        await waitUntil { textView.currentDecorations.findMatches.isEmpty }
+        XCTAssertTrue(textView.currentDecorations.findMatches.isEmpty)
+        XCTAssertNil(a.find.matchCount)
+    }
+
     func testFreshLaunchHasOneUntitledAndGateOpen() async {
         let s = await launch()
         XCTAssertTrue(s.launchGateOpen)
