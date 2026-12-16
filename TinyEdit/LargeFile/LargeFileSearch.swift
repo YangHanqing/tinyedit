@@ -2,8 +2,8 @@ import Foundation
 
 /// A find query. Literal text is searched as the file's bytes, so a scan needs no decoding; ignoring case
 /// folds ASCII letters only, other scripts match as typed, and UTF-16 matches count only on a code-unit
-/// boundary. A regular expression is matched in decoded rows (`LargeFileRegexScanner`): a match never
-/// crosses a line, nor the cut between the pieces of a line longer than 16 KB. So is literal text in GB18030,
+/// boundary. A regular expression is matched in decoded physical lines (`LargeFileRegexScanner`): a
+/// match can cross a display-only cut, not a line ending. So is literal text in GB18030,
 /// whose trail bytes can be ASCII letters and digits (說 is D5 66, "f"; 😀 holds "9" and "6"): its bytes
 /// would match inside characters, and a streamed Replace All would rewrite them.
 struct LargeFileQuery: @unchecked Sendable, Equatable {
@@ -43,15 +43,23 @@ struct LargeFileQuery: @unchecked Sendable, Equatable {
 
     var isUTF16: Bool { encoding == .utf16LE || encoding == .utf16BE }
 
+    private func literalInput(_ line: String) -> (NSString, String) {
+        guard !caseSensitive else { return (line as NSString, text) }
+        // Match the ASCII-only fold of the byte scanner, preserving UTF-16 offsets.
+        func fold(_ s: String) -> String {
+            String(decoding: s.utf16.map { (0x41...0x5A).contains($0) ? $0 | 0x20 : $0 }, as: UTF16.self)
+        }
+        return (fold(line) as NSString, fold(text))
+    }
+
     /// Matches in decoded text (an edit's lines, a row on screen), as UTF-16 ranges.
     func ranges(in line: String) -> [NSRange] {
         if let regex { return FindPattern.ranges(regex, in: line as NSString) }
-        let ns = line as NSString
+        let (ns, needle) = literalInput(line)
         var out: [NSRange] = []
         var from = 0
-        let options: NSString.CompareOptions = caseSensitive ? [.literal] : [.literal, .caseInsensitive]
         while from < ns.length {
-            let r = ns.range(of: text, options: options, range: NSRange(location: from, length: ns.length - from))
+            let r = ns.range(of: needle, options: [.literal], range: NSRange(location: from, length: ns.length - from))
             if r.location == NSNotFound { break }
             out.append(r)
             from = NSMaxRange(r)
@@ -59,24 +67,60 @@ struct LargeFileQuery: @unchecked Sendable, Equatable {
         return out
     }
 
-    /// `line` with every match replaced: literally, or by the template (`$1`) for a regular expression.
-    func replacing(in line: String, with replacement: String) -> String {
+    /// Replacement in a complete physical line, with original capture ranges and bounded output.
+    /// Returns nil if the result would exceed the remaining budget; it must not be applied partially.
+    func replacementPlan(in line: String, with replacement: String, byteBudget: Int) -> (text: String, count: Int)? {
         let ns = line as NSString
-        let all = NSRange(location: 0, length: ns.length)
+        let out = NSMutableString()
+        var cursor = 0
+        var count = 0
+        var bytes = 0
+        var exceeded = false
+        func append(_ s: String) -> Bool {
+            guard s.utf8.count <= byteBudget - bytes else { exceeded = true; return false }
+            bytes += s.utf8.count
+            out.append(s)
+            return true
+        }
+        func apply(_ range: NSRange, _ value: String) -> Bool {
+            guard append(ns.substring(with: NSRange(location: cursor, length: range.location - cursor))),
+                  append(value) else { return false }
+            cursor = NSMaxRange(range)
+            count += 1
+            return true
+        }
         if let regex {
             let template = isRegex ? FindPattern.replacementTemplate(replacement, regex: true)
                 : NSRegularExpression.escapedTemplate(for: replacement)
-            return FindPattern.replacing(regex, in: ns, ranges: ranges(in: line), template: template)
+            regex.enumerateMatches(in: line, options: [], range: NSRange(location: 0, length: ns.length)) { m, _, stop in
+                guard let m, m.range.length > 0 else { return }
+                if !apply(m.range, regex.replacementString(for: m, in: line, offset: 0, template: template)) {
+                    stop.pointee = true
+                }
+            }
+        } else {
+            let (search, needle) = literalInput(line)
+            var from = 0
+            while from < search.length {
+                let r = search.range(of: needle, options: [.literal], range: NSRange(location: from, length: search.length - from))
+                if r.location == NSNotFound || !apply(r, replacement) { break }
+                from = NSMaxRange(r)
+            }
         }
-        let options: NSString.CompareOptions = caseSensitive ? [.literal] : [.literal, .caseInsensitive]
-        return ns.replacingOccurrences(of: text, with: replacement, options: options, range: all)
+        if exceeded { return nil }
+        if count == 0 { return (line, 0) }
+        guard append(ns.substring(from: cursor)) else { return nil }
+        return (out as String, count)
+    }
+
+    func replacing(in line: String, with replacement: String) -> String {
+        replacementPlan(in: line, with: replacement, byteBudget: .max)?.text ?? line
     }
 
     /// The text that replaces the match at `range` of `line`.
     func replacement(for range: NSRange, in line: String, template: String) -> String {
-        guard isRegex, let regex, let m = regex.firstMatch(in: line, options: [], range: range), m.range == range else {
-            return template
-        }
+        guard isRegex, let regex,
+              let m = FindPattern.matches(regex, in: line as NSString).first(where: { $0.range == range }) else { return template }
         return regex.replacementString(for: m, in: line, offset: 0,
                                        template: FindPattern.replacementTemplate(template, regex: true))
     }
@@ -183,6 +227,41 @@ enum LargeFileSearch {
     }
 }
 
+/// A physical line split only for display, decoded within a fixed budget. Offsets map regex results back
+/// to the original display pieces; no synthetic line break is inserted between them.
+struct LargeFilePhysicalLine {
+    static let byteLimit = 2 * 1_048_576
+    let text: String
+    let starts: [Int]
+
+    init?(rows: Range<Int>, index: LargeFileIndex, source: LargeFileSource, encoding: TextEncoding) {
+        guard let first = index.row(rows.lowerBound, source: source),
+              let last = index.row(rows.upperBound - 1, source: source),
+              last.contentEnd - first.start <= Self.byteLimit else { return nil }
+        let data = source.readDirect(offset: first.start, count: last.contentEnd - first.start)
+        guard data.count == last.contentEnd - first.start else { return nil }
+        let pieces = index.rows(rows, source: source)
+        guard pieces.count == rows.count else { return nil }
+        var starts: [Int] = []
+        var units: [UInt16] = []
+        for piece in pieces {
+            starts.append(units.count)
+            units.append(contentsOf: LargeFileText.decode(data[(piece.start - first.start)..<(piece.contentEnd - first.start)], encoding).utf16)
+        }
+        self.text = String(decoding: units, as: UTF16.self)
+        self.starts = starts
+    }
+
+    func piece(at offset: Int) -> Int {
+        var lo = 0, hi = starts.count
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2
+            if starts[mid] <= offset { lo = mid } else { hi = mid }
+        }
+        return lo
+    }
+}
+
 /// Regular-expression search, row by row in display order (so an edit's lines are searched where they sit,
 /// and an edited row's old bytes are not). Rows are decoded a batch at a time into one UTF-16 buffer, one row
 /// per line, and the expression runs over the batch. Blocking; runs off the main thread on a copy of the edits.
@@ -265,30 +344,108 @@ struct LargeFileRegexScanner: @unchecked Sendable {
 
     /// Runs the expression over display rows `range`, each match as (display row, range in the row), in order;
     /// `body` returning false stops. A match across rows (over the added line break) does not count.
-    private func enumerate(_ range: Range<Int>, isCancelled: () -> Bool, _ body: (Int, NSRange) -> Bool) {
+    private func enumerateWholeRows(_ range: Range<Int>, isCancelled: () -> Bool, _ body: (Int, NSRange) -> Bool) -> Bool {
         let (text, starts) = batch(range)
-        var i = 0
+        // Fast batch for simple patterns that cannot inspect/consume a newline. A lookaround,
+        // character class, escape, or inline option needs isolated physical lines instead.
+        let canBatch = regex.pattern.utf8.allSatisfy {
+            (0x20...0x7E).contains($0) && $0 != 0x5B && $0 != 0x5C && $0 != 0x3F
+        }
+        var running = true
         var seen = 0
-        regex.enumerateMatches(in: text as String, options: [], range: NSRange(location: 0, length: text.length)) { m, _, stop in
+        func cancelled(_ match: NSTextCheckingResult?) -> Bool {
             seen += 1
-            if seen & 0x3FF == 0, isCancelled() { stop.pointee = true; return }
-            guard let r = m?.range, r.length > 0 else { return }
-            while i + 1 < starts.count, starts[i + 1] <= r.location { i += 1 }
-            let rowEnd = starts[i + 1] - 1   // before the added line break
-            guard NSMaxRange(r) <= rowEnd else { return }
-            if !body(range.lowerBound + i, NSRange(location: r.location - starts[i], length: r.length)) { stop.pointee = true }
+            return (match == nil || seen & 0x3FF == 0) && isCancelled()
+        }
+        if canBatch {
+            var i = 0
+            regex.enumerateMatches(in: text as String, options: [.reportProgress],
+                                   range: NSRange(location: 0, length: text.length)) { m, _, stop in
+                if cancelled(m) { running = false; stop.pointee = true; return }
+                guard let r = m?.range, r.length > 0 else { return }
+                while i + 1 < starts.count, starts[i + 1] <= r.location { i += 1 }
+                let rowEnd = starts[i + 1] - 1
+                guard NSMaxRange(r) <= rowEnd else { return }
+                if !body(range.lowerBound + i, NSRange(location: r.location - starts[i], length: r.length)) {
+                    running = false
+                    stop.pointee = true
+                }
+            }
+        } else {
+            for i in 0..<range.count {
+                let length = starts[i + 1] - starts[i] - 1
+                guard length > 0 else { continue }
+                let line = text.substring(with: NSRange(location: starts[i], length: length))
+                regex.enumerateMatches(in: line, options: [.reportProgress], range: NSRange(location: 0, length: length)) { m, _, stop in
+                    if cancelled(m) { running = false; stop.pointee = true; return }
+                    guard let r = m?.range, r.length > 0 else { return }
+                    if !body(range.lowerBound + i, r) { running = false; stop.pointee = true }
+                }
+                if !running { break }
+            }
+        }
+        return running
+    }
+
+    private func enumerate(_ range: Range<Int>, isCancelled: () -> Bool, skipped: () -> Void = {},
+                           _ body: (Int, NSRange) -> Bool) {
+        let progress = index.progress
+        if !progress.hasSplitLines {
+            _ = enumerateWholeRows(range, isCancelled: isCancelled, body)
+            return
+        }
+        let indexed = edits.isEmpty ? index.rows(range, source: source) : []
+        var display = range.lowerBound
+        var runStart = display
+        while display < range.upperBound, !isCancelled() {
+            let (base, _) = edits.locate(display)
+            let offset = display - range.lowerBound
+            let row = offset < indexed.count ? indexed[offset] : index.row(base, source: source)
+            guard let row, !row.startsLine || (!row.hasLineEnding && base < progress.rows - 1),
+                  let rows = index.physicalLine(containing: base, source: source), rows.count > 1 else {
+                display += 1
+                continue
+            }
+            if runStart < display, !enumerateWholeRows(runStart..<display, isCancelled: isCancelled, body) { return }
+            let first = edits.displayRow(forBase: rows.lowerBound)
+            let end = edits.displayRow(forBase: rows.upperBound)
+            defer { display = max(display + 1, end); runStart = display }
+            // An unsaved edit inside a split line can move its physical boundaries. Do not guess.
+            guard edits.edits(inRows: rows.lowerBound...(rows.upperBound - 1)).isEmpty,
+                  let physical = LargeFilePhysicalLine(rows: rows, index: index, source: source, encoding: encoding) else {
+                skipped()
+                continue
+            }
+            var running = true
+            regex.enumerateMatches(in: physical.text, options: [.reportProgress], range: NSRange(location: 0, length: physical.text.utf16.count)) { m, _, stop in
+                if isCancelled() { running = false; stop.pointee = true; return }
+                guard let r = m?.range, r.length > 0 else { return }
+                let piece = physical.piece(at: r.location)
+                let row = first + piece
+                if row >= range.upperBound { stop.pointee = true; return }
+                guard row >= display else { return }
+                if !body(row, NSRange(location: r.location - physical.starts[piece], length: r.length)) {
+                    running = false
+                    stop.pointee = true
+                }
+            }
+            if !running { return }
+        }
+        if runStart < range.upperBound, !isCancelled() {
+            _ = enumerateWholeRows(runStart..<range.upperBound, isCancelled: isCancelled, body)
         }
     }
 
     /// How many matches each display row in `range` holds (rows without one left out): a batch's result is at
     /// most one entry per row, however many matches (`.` finds one per character).
-    private func rowCounts(in range: Range<Int>, isCancelled: () -> Bool) -> [(row: Int, count: Int)] {
+    private func rowCounts(in range: Range<Int>, isCancelled: () -> Bool) -> ([(row: Int, count: Int)], Bool) {
         var out: [(row: Int, count: Int)] = []
-        enumerate(range, isCancelled: isCancelled) { row, _ in
+        var didSkip = false
+        enumerate(range, isCancelled: isCancelled, skipped: { didSkip = true }) { row, _ in
             if out.last?.row == row { out[out.count - 1].count += 1 } else { out.append((row, 1)) }
             return true
         }
-        return out
+        return (out, didSkip)
     }
 
     /// Batches of display rows from `lo`, one per core, decoded and searched in parallel; `work` runs on each.
@@ -314,12 +471,13 @@ struct LargeFileRegexScanner: @unchecked Sendable {
     /// returning false stops. Decoding is most of the cost, so a round of batches is decoded and searched on
     /// every core, then delivered in order.
     func forEach(from: Int = 0, isCancelled: @Sendable () -> Bool, progress: ((Int) -> Void)? = nil,
-                 _ body: (_ row: Int, _ count: Int) -> Bool) {
+                 skipped: (() -> Void)? = nil, _ body: (_ row: Int, _ count: Int) -> Bool) {
         var lo = max(from, 0)
         while lo < displayRows, !isCancelled() {
             let (batches, end) = round(from: lo) { rowCounts(in: $0, isCancelled: isCancelled) }
             if isCancelled() { return }
-            for batch in batches {
+            for (batch, didSkip) in batches {
+                if didSkip { skipped?() }
                 for (row, count) in batch where !body(row, count) { return }
             }
             lo = end

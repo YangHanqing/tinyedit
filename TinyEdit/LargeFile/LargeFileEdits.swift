@@ -70,12 +70,17 @@ struct LargeFileEdits: Codable, Equatable, Sendable {
 
     /// The edit, if any, whose original bytes hold `offset`.
     func edit(containingOffset offset: Int) -> LargeFileEdit? {
+        edit(overlapping: offset..<(offset + 1))
+    }
+
+    /// The first edit whose old bytes intersect a multi-piece match from the byte scanner.
+    func edit(overlapping range: Range<Int>) -> LargeFileEdit? {
         var lo = 0, hi = edits.count
         while lo < hi {
             let mid = (lo + hi) / 2
-            if edits[mid].end <= offset { lo = mid + 1 } else { hi = mid }
+            if edits[mid].end <= range.lowerBound { lo = mid + 1 } else { hi = mid }
         }
-        return lo < edits.count && edits[lo].start <= offset ? edits[lo] : nil
+        return lo < edits.count && edits[lo].start < range.upperBound ? edits[lo] : nil
     }
 
     func displayCount(baseRows: Int) -> Int { max(baseRows + rowDelta, 0) }

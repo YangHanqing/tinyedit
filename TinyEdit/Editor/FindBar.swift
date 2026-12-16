@@ -66,6 +66,19 @@ struct FindBar: View {
                 }
                 CloseButton(label: String(localized: "Close")) { appState.hideFind() }
             }
+            if !find.query.isEmpty, let large = appState.largeStatus, large.hasSplitLines {
+                if find.regex || large.encoding == .gb18030 {
+                    Text("Search skips lines over 2 MB and split lines with unsaved edits.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.textSecondary)
+                        .frame(maxWidth: 320, alignment: .leading)
+                } else if large.editedRows > 0 {
+                    Text("Save edits to search across changed pieces of a line.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.textSecondary)
+                        .frame(maxWidth: 320, alignment: .leading)
+                }
+            }
             if find.showReplace {
                 HStack(spacing: 6) {
                     Color.clear.frame(width: Self.toggleWidth, height: 1)

@@ -168,7 +168,7 @@ final class LargeFileTextView: NSView, NSMenuItemValidation {
         guard let row = cached?.row ?? doc.visibleRow(visual) else { return nil }
         // Theme colors resolve against the view's appearance, also when a click lays out a line outside drawing.
         var made: CachedLine?
-        effectiveAppearance.performAsCurrentDrawingAppearance { made = makeLine(row, doc, fixedPitch: cached?.fixedPitch) }
+        effectiveAppearance.performAsCurrentDrawingAppearance { made = makeLine(row, visual: visual, doc, fixedPitch: cached?.fixedPitch) }
         guard let c = made else { return nil }
         if lineCache.count > 400 { lineCache.removeAll() }
         lineCache[visual] = c
@@ -182,7 +182,7 @@ final class LargeFileTextView: NSView, NSMenuItemValidation {
         return NSRange(location: start, length: min(count, length - start))
     }
 
-    private func makeLine(_ row: LargeFileVisibleRow, _ doc: LargeFileDocument, fixedPitch known: Bool? = nil) -> CachedLine {
+    private func makeLine(_ row: LargeFileVisibleRow, visual: Int, _ doc: LargeFileDocument, fixedPitch known: Bool? = nil) -> CachedLine {
         let text = row.text as NSString
         // Server JSON often escapes every non-ASCII character. Shaping 16 KB per visible row spent
         // most of each scroll frame on text far outside the clip. Unicode, tabs and controls still
@@ -208,7 +208,10 @@ final class LargeFileTextView: NSView, NSMenuItemValidation {
         let line = CTLineCreateWithAttributedString(attributed)
         let width = fixedPitch ? CGFloat(text.length) * charWidth : CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         widest = max(widest, width)
-        let matches = doc.highlightsMatches ? (doc.query?.ranges(in: row.text) ?? []) : []
+        // Only the full-line search can decide matches in a split row. Find Next shows its actual
+        // selection across pieces; painting a fresh regex on the fragment would invent line anchors.
+        let matches = doc.highlightsMatches && !doc.isSplitPhysicalLine(atVisual: visual)
+            ? (doc.query?.ranges(in: row.text) ?? []) : []
         return CachedLine(line: line, row: row, matches: matches, width: width, fixedPitch: fixedPitch, shapedRange: range)
     }
 

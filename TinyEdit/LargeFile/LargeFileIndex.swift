@@ -150,6 +150,8 @@ final class LargeFileIndex: @unchecked Sendable {
         var lines: Int
         var scannedBytes: Int
         var complete: Bool
+
+        var hasSplitLines: Bool { complete && rows > lines }
     }
 
     let splitter: LargeFileRowSplitter
@@ -338,6 +340,17 @@ final class LargeFileIndex: @unchecked Sendable {
         let rows = block(lo, source: source)
         if let i = rows.firstIndex(where: { $0.line >= line }) { return lo * Self.stride + i }
         return max(min(lo * Self.stride + rows.count - 1, total - 1), 0)
+    }
+
+    /// The display pieces of the physical line, without reading the intervening pieces.
+    func physicalLine(containing base: Int, source: LargeFileSource) -> Range<Int>? {
+        guard let r = row(base, source: source) else { return nil }
+        let p = progress
+        guard base < p.rows else { return nil }
+        let first = r.startsLine ? base : row(forLine: r.line, source: source)
+        let end = r.hasLineEnding ? base + 1 : r.line < p.lines ? row(forLine: r.line + 1, source: source) : p.rows
+        guard first <= base, base < end else { return nil }
+        return first..<end
     }
 
     private func block(_ b: Int, source: LargeFileSource) -> [LargeFileRow] {

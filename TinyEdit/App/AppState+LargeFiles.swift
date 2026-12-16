@@ -29,6 +29,7 @@ struct LargeFileStatus: Equatable {
     var canEdit: Bool
     var canOpenInEditor: Bool
     var checkingEdits: Bool
+    var hasSplitLines: Bool
     var filter: Filter?
 }
 
@@ -214,7 +215,7 @@ extension AppState: LargeFileViewDelegate {
             opening: doc.isOpening, encoding: doc.encoding, lineEnding: doc.lineEnding, editedRows: doc.edits.count,
             follow: doc.follow, saving: doc.saveProgress, line: line, hasSelection: doc.hasSelection, canEdit: doc.canEdit,
             canOpenInEditor: doc.isOpen && size <= FileLoader.maxOpenBytes && !doc.hasEdits && doc.pendingEdits == nil,
-            checkingEdits: doc.pendingEdits != nil && !doc.editsMismatch,
+            checkingEdits: doc.pendingEdits != nil && !doc.editsMismatch, hasSplitLines: p.hasSplitLines,
             filter: doc.isFiltering ? LargeFileStatus.Filter(rows: doc.filterRunning ? nil : doc.filterRows?.count,
                                                               capped: doc.filterCapped) : nil)
         if status != largeStatus { largeStatus = status }
@@ -373,6 +374,9 @@ extension AppState: LargeFileViewDelegate {
 
     func largeReplaceCurrent() {
         guard let doc = activeLargeFile, !find.query.isEmpty else { return }
+        if doc.selectionReplacementNeedsReplaceAll {
+            return showToast(String(localized: "Use Replace All for a match in a split line."))
+        }
         if doc.selectionIsMatch, !largeFileEditBlocked(doc) {
             if !doc.replaceSelection(with: LineEnding.normalizeToLF(find.replacement)) {
                 showToast(String(localized: "Too many edited lines. Save first, then go on."))
@@ -388,21 +392,33 @@ extension AppState: LargeFileViewDelegate {
         let generation = doc.generation
         let capturedQuery = doc.query
         Task {
-            if let result = await doc.replaceAllEdits(with: replacement) {
-                // Made from the edits (and file) as they were: an edit, append or reload since then would be overwritten.
-                guard !result.edits.isEmpty, doc.generation == generation, doc.query == capturedQuery, doc.canEdit else { return }
-                if doc.apply(result.edits, actionName: String(localized: "Replace All")) {
-                    showToast(String(localized: "Replaced \(result.count)"))
-                    return
+            let plan = await doc.replaceAllEdits(with: replacement)
+            guard activeLargeFile === doc, find.visible, LineEnding.normalizeToLF(find.replacement) == replacement,
+                  doc.generation == generation, doc.query == capturedQuery, doc.canEdit, let q = capturedQuery else { return }
+            switch plan {
+            case .edits(let changes, let count):
+                if doc.apply(changes, actionName: String(localized: "Replace All")) {
+                    showToast(String(localized: "Replaced \(count)"))
                 }
+            case .streaming(let crossesDisplayPieces):
+                await replaceAllIntoNewFile(id, query: q, replacement: replacement, crossesDisplayPieces: crossesDisplayPieces)
+            case .overBudget:
+                if q.regex == nil && !doc.hasEdits {
+                    await replaceAllIntoNewFile(id, query: q, replacement: replacement)
+                } else {
+                    showToast(String(localized: "The replacement is too large. No matches were replaced."))
+                }
+            case .unsupportedPhysicalLine:
+                showToast(String(localized: "A line is too long to search safely or has unsaved edits. No matches were replaced."))
+            case .noMatches:
+                break
             }
-            guard doc.generation == generation, doc.query == capturedQuery, let q = capturedQuery else { return }
-            await replaceAllIntoNewFile(id, query: q, replacement: replacement)
         }
     }
 
-    /// More lines match than edits can hold: the replaced file is written out by Save As.
-    private func replaceAllIntoNewFile(_ id: UUID, query q: LargeFileQuery, replacement: String) async {
+    /// A replacement that cannot be held as edits is streamed into a new file.
+    private func replaceAllIntoNewFile(_ id: UUID, query q: LargeFileQuery, replacement: String,
+                                       crossesDisplayPieces: Bool = false) async {
         guard let doc = largeFiles[id] else { return }
         if q.isRegex {
             return showToast(String(localized: "Too many lines to replace with a regular expression. Up to 10,000 lines can be replaced at once."))
@@ -412,10 +428,14 @@ extension AppState: LargeFileViewDelegate {
             return showToast(String(localized: "Too many lines to replace in this encoding. Up to 10,000 lines can be replaced at once."))
         }
         if doc.hasEdits {
-            return showToast(String(localized: "Too many lines to replace here. Save your edits first."))
+            return showToast(crossesDisplayPieces
+                             ? String(localized: "Save your edits before replacing a match across display pieces.")
+                             : String(localized: "Too many lines to replace here. Save your edits first."))
         }
         let alert = NSAlert()
-        alert.messageText = String(localized: "Too many lines to replace here")
+        alert.messageText = crossesDisplayPieces
+            ? String(localized: "A match spans display pieces")
+            : String(localized: "Replace matches in a new file")
         alert.informativeText = String(localized: "TinyEdit can write the file with every match replaced. Choose where to save it.")
         alert.addButton(withTitle: String(localized: "Save As…"))
         alert.addButton(withTitle: String(localized: "Cancel"))

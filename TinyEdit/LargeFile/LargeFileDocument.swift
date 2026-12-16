@@ -10,6 +10,14 @@ enum LargeFilePolicy {
     static let filterLimit = 1_000_000
 }
 
+enum LargeFileReplacePlan: Equatable {
+    case edits([LargeFileEdit], count: Int)
+    case streaming(crossesDisplayPieces: Bool)
+    case unsupportedPhysicalLine
+    case overBudget
+    case noMatches
+}
+
 /// A large-file tab's state in the session manifest. Its edits are in its snapshot (`LargeFileEdits`).
 struct LargeFileMeta: Codable, Equatable, Sendable {
     var topRow: Double = 0
@@ -694,7 +702,7 @@ final class LargeFileDocument {
         }
         let edits = self.edits
         let key = FindKey(query: q, edits: edits)
-        let resume: (tail: Tail, before: Int)? = if let tail, let c = countCache, c.key == key, c.tail == tail,
+        let resume: (tail: Tail, before: Int)? = if !progress.hasSplitLines, let tail, let c = countCache, c.key == key, c.tail == tail,
                                                      Self.editsEnd(before: tail, edits) { (tail, c.before) } else { nil }
         countCache = nil
         if resume == nil { onFindCount?(nil) }
@@ -716,7 +724,7 @@ final class LargeFileDocument {
                 }
                 LargeFileSearch.forEachMatch(in: source, q, start: resume?.tail.offset ?? start, end: end,
                                              isCancelled: { isCancelled() }) { offset in
-                    if edits.edit(containingOffset: offset) == nil {
+                    if edits.edit(overlapping: offset..<(offset + q.needle.count)) == nil {
                         if offset < newTail.offset { before += 1 } else { last += 1 }
                     }
                     return true
@@ -766,22 +774,54 @@ final class LargeFileDocument {
         }.value
         guard let (display, range) = hit, !self.closed, self.index === index, self.source === source,
               self.query == q, self.edits == edits else { return false }
-        currentMatch = (display, range)
-        let visual = visualRow(forDisplay: display)
-        if filterRows != nil, displayRow(forVisual: visual) != display {
-            setFilter(false)
-            return await find(forward: forward)
+        var endDisplay = display
+        var endColumn = NSMaxRange(range)
+        let firstBase = edits.locate(display).row
+        let physical = index.physicalLine(containing: firstBase, source: source)
+        // A match's length is measured in the physical line. Map its end to a display piece before selecting.
+        // A filtered view can hide the continuation pieces, so return to the unfiltered view in that case.
+        let (base, editedLine) = edits.locate(display)
+        let firstLength = editedLine.flatMap { edits.edit(forRow: base)?.lines[$0].utf16.count }
+            ?? self.baseRow(base).map { content(of: $0).utf16.count } ?? 0
+        if endColumn > firstLength {
+            guard let physical else { return false }
+            while endColumn > 0 {
+                let row = edits.locate(endDisplay).row
+                guard physical.contains(row), edits.edit(forRow: row) == nil, let piece = self.baseRow(row) else { return false }
+                let length = content(of: piece).utf16.count
+                if endColumn <= length { break }
+                endColumn -= length
+                endDisplay += 1
+            }
         }
+        let visual = visualRow(forDisplay: display)
+        if filterRows != nil, endDisplay != display || displayRow(forVisual: visual) != display {
+            setFilter(false)
+        }
+        currentMatch = (display, range)
         anchor = LargeFilePosition(row: visualRow(forDisplay: display), column: range.location)
-        head = LargeFilePosition(row: anchor!.row, column: NSMaxRange(range))
+        head = LargeFilePosition(row: visualRow(forDisplay: endDisplay), column: endColumn)
         reveal(visual: anchor!.row)
         pushStatus(force: true)
         return true
     }
 
+    /// A regex must not be rerun on a visual fragment, even if the match begins and ends inside it.
+    func isSplitPhysicalLine(atVisual visual: Int) -> Bool {
+        guard progress.hasSplitLines, let display = displayRow(forVisual: visual), let index, let source else { return false }
+        return (index.physicalLine(containing: edits.locate(display).row, source: source)?.count ?? 0) > 1
+    }
+
+    var selectionReplacementNeedsReplaceAll: Bool {
+        guard let (a, b) = selectionRange, let currentMatch,
+              displayRow(forVisual: a.row) == currentMatch.row, a.column == currentMatch.range.location else { return false }
+        return a.row != b.row || (query?.regex != nil && isSplitPhysicalLine(atVisual: a.row))
+    }
+
     /// The selection is exactly a match, on one row: Replace takes it.
     var selectionIsMatch: Bool {
-        guard let q = query, let (a, b) = selectionRange, a.row == b.row, let row = visibleRow(a.row) else { return false }
+        guard let q = query, let (a, b) = selectionRange, a.row == b.row, let row = visibleRow(a.row),
+              q.regex == nil || !isSplitPhysicalLine(atVisual: a.row) else { return false }
         return q.ranges(in: row.text).contains { $0.location == a.column && NSMaxRange($0) == b.column }
     }
 
@@ -803,59 +843,99 @@ final class LargeFileDocument {
         return replaceRows(base...base, with: newText, actionName: String(localized: "Replace"))
     }
 
-    /// The rows Replace All would change, as edits: nil when there are more than the edits can hold.
-    func replaceAllEdits(with replacement: String) async -> (edits: [LargeFileEdit], count: Int)? {
-        guard let q = query, let source, let index, progress.complete else { return nil }
+    /// Plan the whole operation before touching edits. A single match that cannot be represented must not
+    /// turn Replace All into a partial replacement.
+    func replaceAllEdits(with replacement: String) async -> LargeFileReplacePlan {
+        guard let q = query, let source, let index, progress.complete else { return .noMatches }
         let edits = self.edits
         let end = progress.scannedBytes
         let start = index.splitter.bomLength
-        let encoding = self.encoding
         let scanner = regexScanner(q)
-        return await Task.detached(priority: .userInitiated) { () -> ([LargeFileEdit], Int)? in
-            var rows: [Int] = []
+        let hasSplitLines = progress.hasSplitLines
+        return await largeFileDetached(priority: .userInitiated) { isCancelled in
+            var rows: [Range<Int>] = []
+            var rowCount = 0
             var tooMany = false
-            if let scanner {
-                // Display rows of unedited file rows only; the edits' lines are replaced below.
-                scanner.forEach(isCancelled: { Task.isCancelled }) { display, _ in
-                    let (base, line) = edits.locate(display)
-                    if line != nil || rows.last == base { return true }
-                    rows.append(base)
-                    if rows.count + edits.count > LargeFileEdits.maxRows { tooMany = true; return false }
-                    return true
-                }
-            } else { LargeFileSearch.forEachMatch(in: source, q, start: start, end: end, isCancelled: { Task.isCancelled }) { offset in
-                if edits.edit(containingOffset: offset) != nil { return true }
-                let r = index.row(containing: offset, source: source)
-                if rows.last != r { rows.append(r) }
-                if rows.count + edits.count > LargeFileEdits.maxRows { tooMany = true; return false }
+            var skipped = false
+            var crossesDisplayPieces = false
+            func adding(_ group: Range<Int>) -> Bool {
+                if rows.last == group { return true }
+                rowCount += group.count
+                if rowCount + edits.count > LargeFileEdits.maxRows { tooMany = true; return false }
+                rows.append(group)
                 return true
-            } }
-            if tooMany || Task.isCancelled { return nil }
+            }
+            if let scanner {
+                scanner.forEach(isCancelled: isCancelled, skipped: { skipped = true }) { display, _ in
+                    let (base, line) = edits.locate(display)
+                    if line != nil { return true }
+                    guard let group = index.physicalLine(containing: base, source: source) else { skipped = true; return false }
+                    return adding(group)
+                }
+            } else {
+                // Existing edits in a split line can create matches across the old byte boundary. They
+                // must be saved before those bytes can be searched/replaced as one physical line.
+                if hasSplitLines && edits.edits.contains(where: {
+                    (index.physicalLine(containing: $0.row, source: source)?.count ?? 0) > 1
+                }) { return .streaming(crossesDisplayPieces: true) }
+                LargeFileSearch.forEachMatch(in: source, q, start: start, end: end, isCancelled: isCancelled) { offset in
+                    if edits.edit(overlapping: offset..<(offset + q.needle.count)) != nil { return true }
+                    let base = index.row(containing: offset, source: source)
+                    guard let row = index.row(base, source: source) else { skipped = true; return false }
+                    if offset + q.needle.count > row.contentEnd {
+                        crossesDisplayPieces = true
+                        return false
+                    }
+                    return adding(base..<(base + 1))
+                }
+            }
+            if isCancelled() { return .noMatches }
+            if skipped { return .unsupportedPhysicalLine }
+            if tooMany || crossesDisplayPieces { return .streaming(crossesDisplayPieces: crossesDisplayPieces) }
             var changes: [LargeFileEdit] = []
             var count = 0
-            func replaced(_ text: String) -> String? {
-                let n = q.ranges(in: text).count
-                guard n > 0 else { return nil }
-                count += n
-                return q.replacing(in: text, with: replacement)
+            var budget = LargeFilePolicy.copyLimit
+            func replaced(_ text: String) -> (text: String, count: Int)? {
+                guard !isCancelled(), let plan = q.replacementPlan(in: text, with: replacement, byteBudget: budget) else { return nil }
+                if plan.count > 0 { budget -= plan.text.utf8.count; count += plan.count }
+                return plan
             }
-            for r in rows {
-                guard let row = index.row(r, source: source) else { continue }
-                let original = source.readDirect(offset: row.start, count: row.end - row.start)
-                let text = LargeFileText.decode(source.readDirect(offset: row.start, count: row.contentEnd - row.start), encoding)
-                guard let new = replaced(text) else { continue }
-                changes.append(LargeFileEdit(row: r, start: row.start, contentEnd: row.contentEnd, end: row.end,
-                                             hash: ContentHash.sha256Hex(original), lines: new.components(separatedBy: "\n")))
+            for group in rows {
+                let text: String
+                if group.count > 1 {
+                    guard let line = LargeFilePhysicalLine(rows: group, index: index, source: source, encoding: q.encoding) else {
+                        return .unsupportedPhysicalLine
+                    }
+                    text = line.text
+                } else {
+                    guard let row = index.row(group.lowerBound, source: source) else { return .unsupportedPhysicalLine }
+                    let bytes = source.readDirect(offset: row.start, count: row.contentEnd - row.start)
+                    guard bytes.count == row.contentEnd - row.start else { return .unsupportedPhysicalLine }
+                    text = LargeFileText.decode(bytes, q.encoding)
+                }
+                guard let plan = replaced(text) else { return .overBudget }
+                guard plan.count > 0 else { continue }
+                for r in group {
+                    guard let row = index.row(r, source: source) else { return .unsupportedPhysicalLine }
+                    let original = source.readDirect(offset: row.start, count: row.end - row.start)
+                    guard original.count == row.end - row.start else { return .unsupportedPhysicalLine }
+                    let lines = r == group.upperBound - 1 ? plan.text.components(separatedBy: "\n") : []
+                    changes.append(LargeFileEdit(row: r, start: row.start, contentEnd: row.contentEnd, end: row.end,
+                                                 hash: ContentHash.sha256Hex(original), lines: lines))
+                }
             }
             for var e in edits.edits where !e.lines.isEmpty {
-                // Line by line, as the file's rows are: a match never spans a line break.
-                let new = e.lines.map { replaced($0) }
-                guard new.contains(where: { $0 != nil }) else { continue }
-                e.lines = zip(e.lines, new).flatMap { ($1 ?? $0).components(separatedBy: "\n") }
-                changes.append(e)
+                var updated: [String] = []
+                var changed = false
+                for line in e.lines {
+                    guard let plan = replaced(line) else { return .overBudget }
+                    changed = changed || plan.count > 0
+                    updated.append(contentsOf: plan.text.components(separatedBy: "\n"))
+                }
+                if changed { e.lines = updated; changes.append(e) }
             }
-            return (changes, count)
-        }.value.map { (edits: $0.0, count: $0.1) }
+            return count > 0 ? .edits(changes, count: count) : .noMatches
+        }
     }
 
     // MARK: Filter
@@ -895,7 +975,7 @@ final class LargeFileDocument {
         let key = FindKey(query: q, edits: edits)
         // After an append: the rows listed before the reopened one stay, and only the rest is searched.
         var kept: [Int]?
-        if let tail, !filterRunning, let rows = filterRows, let c = filterCache, c.key == key, c.tail == tail,
+        if !progress.hasSplitLines, let tail, !filterRunning, let rows = filterRows, let c = filterCache, c.key == key, c.tail == tail,
            Self.editsEnd(before: tail, edits) {
             if filterCapped { return }
             let split = edits.displayRow(forBase: tail.row)
@@ -926,7 +1006,7 @@ final class LargeFileDocument {
                 }
                 LargeFileSearch.forEachMatch(in: source, q, start: kept != nil ? tail!.offset : start, end: end,
                                              isCancelled: { isCancelled() }) { offset in
-                    if edits.edit(containingOffset: offset) != nil { return true }
+                    if edits.edit(overlapping: offset..<(offset + q.needle.count)) != nil { return true }
                     let r = index.row(containing: offset, source: source)
                     if rows.last != r { rows.append(r) }
                     if rows.count >= limit { capped = true; return false }
@@ -1118,7 +1198,7 @@ struct LargeFileFinder: @unchecked Sendable {
                 }
             }
             guard let hit else { return nil }
-            if let e = edits.edit(containingOffset: hit) {
+            if let e = edits.edit(overlapping: hit..<(hit + query.needle.count)) {
                 position = e.end
                 row = e.row + 1
                 continue
@@ -1153,9 +1233,11 @@ struct LargeFileFinder: @unchecked Sendable {
                 }
             }
             guard let hit else { return nil }
-            if let e = edits.edit(containingOffset: hit) {
-                position = e.start
-                row = e.row - 1
+            if let e = edits.edit(overlapping: hit..<(hit + query.needle.count)) {
+                // A match may start before the edit and reach into it. Resume before the hit,
+                // not at the edit boundary, or the overlapped match can be found again forever.
+                position = min(hit, e.start)
+                row = min(hitRow, e.row - 1)
                 continue
             }
             guard let r = index.row(hitRow, source: source) else { return nil }

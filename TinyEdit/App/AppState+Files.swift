@@ -302,6 +302,15 @@ extension AppState {
         guard panel.runModal() == .OK, let url = panel.url else { return false }
 
         let sameFile = fileURLs[id].map { FileAccessManager.key($0) == FileAccessManager.key(url) } ?? false
+        if replacement != nil {
+            let pointsToSource = largeFiles[id]?.source?.fingerprint.flatMap { source in
+                LargeFileFingerprint.of(path: url.path).map { source.isSameFile(as: $0) }
+            } ?? false
+            guard !sameFile, !pointsToSource else {
+                showToast(String(localized: "Choose a different file to keep the original unchanged."))
+                return false
+            }
+        }
         let started = access.start(url)
         // The save panel already confirmed replacing an existing file.
         let outcome = await performSave(id: id, url: url, overwrite: true, presenter: sameFile ? monitors[id] : nil,

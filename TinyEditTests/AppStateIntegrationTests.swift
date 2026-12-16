@@ -123,6 +123,102 @@ final class AppStateIntegrationTests: XCTestCase {
         XCTAssertEqual(a.session.buffers[id]?.conflict, ConflictState.none)
     }
 
+    func testLargeFileRegexFindAndReplaceKeepsPhysicalLineBoundaries() async throws {
+        let split = LargeFileRowSplitter.maxRowBytes
+        let prefix = String(repeating: "x", count: split - 2)
+        let original = prefix + "NOTICE!\r\nMARK at line start\r\n"
+        let f = files.appendingPathComponent("long.log")
+        try Data(original.utf8).write(to: f)
+        let a = await launch()
+        await a.openURLsAsync([f], mode: .large)
+        let id = try XCTUnwrap(a.session.selectedBufferID)
+        let doc = try XCTUnwrap(a.largeFiles[id])
+        await waitUntil { doc.progress.complete }
+        XCTAssertTrue(doc.progress.hasSplitLines)
+
+        a.showFind(replace: true)
+        a.find.caseSensitive = true
+        a.find.regex = true
+        // TICE starts a display piece, not a line. The match after the real CRLF is valid.
+        a.find.query = "^TICE|^MARK|NO$"
+        a.findQueryChanged()
+        await waitUntil { a.find.matchCount == 1 }
+        XCTAssertEqual(a.find.matchCount, 1)
+        let anchorFound = await doc.find(forward: true)
+        XCTAssertTrue(anchorFound)
+        XCTAssertEqual(doc.selectedText(), "MARK")
+
+        a.find.query = "NO(TICE)"
+        a.find.replacement = "WARN-$1"
+        a.findQueryChanged()
+        await waitUntil { a.find.matchCount == 1 }
+        let crossFound = await doc.find(forward: true)
+        XCTAssertTrue(crossFound)
+        XCTAssertEqual(doc.anchor?.row, 0)
+        XCTAssertEqual(doc.head?.row, 1)
+        XCTAssertEqual(doc.selectedText(), "NOTICE")
+        XCTAssertTrue(doc.selectionReplacementNeedsReplaceAll)
+
+        a.largeReplaceAll()
+        await waitUntil { doc.hasEdits }
+        XCTAssertTrue(doc.hasEdits)
+        XCTAssertEqual(try String(contentsOf: f, encoding: .utf8), original)
+        let saved = await a.saveFlow(id)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try String(contentsOf: f, encoding: .utf8), prefix + "WARN-TICE!\r\nMARK at line start\r\n")
+    }
+
+    func testLargeFileLiteralAcrossDisplayPiecesStreamsAnExactCopy() async throws {
+        let prefix = String(repeating: "a", count: LargeFileRowSplitter.maxRowBytes - 2)
+        let original = prefix + "NOTICE\nNOTICE\n"
+        let f = files.appendingPathComponent("split.log")
+        let copy = files.appendingPathComponent("replacement.log")
+        try Data(original.utf8).write(to: f)
+        let a = await launch()
+        await a.openURLsAsync([f], mode: .large)
+        let doc = try XCTUnwrap(a.activeLargeFile)
+        await waitUntil { doc.progress.complete }
+        a.showFind(replace: true)
+        a.find.regex = false
+        a.find.caseSensitive = true
+        a.find.query = "NOTICE"
+        a.findQueryChanged()
+        await waitUntil { a.find.matchCount == 2 }
+        XCTAssertEqual(a.find.matchCount, 2)
+        let found = await doc.find(forward: true)
+        XCTAssertTrue(found)
+        XCTAssertEqual(doc.selectedText(), "NOTICE")
+        XCTAssertTrue(doc.selectionReplacementNeedsReplaceAll)
+        let plan = await doc.replaceAllEdits(with: "WARN")
+        XCTAssertEqual(plan, .streaming(crossesDisplayPieces: true))
+        let query = try XCTUnwrap(doc.query)
+        let save = await doc.save(to: copy, overwrite: false, presenter: nil,
+                                  replacement: LargeFileReplacement(query: query, bytes: Data("WARN".utf8)))
+        guard case .success = save else { return XCTFail("streaming replacement failed: \(save)") }
+        XCTAssertEqual(try String(contentsOf: f, encoding: .utf8), original)
+        XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), prefix + "WARN\nWARN\n")
+    }
+
+    func testOversizePhysicalLinePreventsPartialRegexReplaceAll() async throws {
+        let original = String(repeating: "x", count: LargeFilePhysicalLine.byteLimit + 10) + "MARK\nMARK\n"
+        let f = files.appendingPathComponent("oversize.log")
+        try Data(original.utf8).write(to: f)
+        let a = await launch()
+        await a.openURLsAsync([f], mode: .large)
+        let doc = try XCTUnwrap(a.activeLargeFile)
+        await waitUntil { doc.progress.complete }
+        a.showFind(replace: true)
+        a.find.regex = true
+        a.find.query = "MARK"
+        a.findQueryChanged()
+        await waitUntil { a.find.matchCount == 1 }
+        XCTAssertEqual(a.find.matchCount, 1)
+        let plan = await doc.replaceAllEdits(with: "WARN")
+        XCTAssertEqual(plan, .unsupportedPhysicalLine)
+        XCTAssertFalse(doc.hasEdits)
+        XCTAssertEqual(try String(contentsOf: f, encoding: .utf8), original)
+    }
+
     func testFindHighlightsFollowViewportAndClearWhenSearchCloses() async throws {
         let a = await launch()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),

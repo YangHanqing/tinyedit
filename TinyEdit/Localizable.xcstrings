@@ -4,6 +4,204 @@
     "TinyEdit": {
       "shouldTranslate": false
     },
+    "Use Replace All for a match in a split line.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Replace All for a match in a split line."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匹配项位于分段显示的行中，请用「全部替换」。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "符合項目位於分段顯示的行中，請用「全部取代」。"
+          }
+        }
+      }
+    },
+    "The replacement is too large. No matches were replaced.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The replacement is too large. No matches were replaced."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换结果过大，没有替换任何匹配项。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取代結果過大，未取代任何符合項目。"
+          }
+        }
+      }
+    },
+    "A line is too long to search safely or has unsaved edits. No matches were replaced.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A line is too long to search safely or has unsaved edits. No matches were replaced."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一行太长或含有未保存的编辑，无法安全搜索。没有替换任何匹配项。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一行過長或含未儲存的編輯，無法安全搜尋。未取代任何符合項目。"
+          }
+        }
+      }
+    },
+    "Save your edits before replacing a match across display pieces.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save your edits before replacing a match across display pieces."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先保存编辑，再替换横跨显示分段的匹配项。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先儲存編輯，再取代跨越顯示分段的符合項目。"
+          }
+        }
+      }
+    },
+    "A match spans display pieces": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A match spans display pieces"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匹配项横跨显示分段"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "符合項目跨越顯示分段"
+          }
+        }
+      }
+    },
+    "Replace matches in a new file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace matches in a new file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在新文件中替换匹配项"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在新檔案中取代符合項目"
+          }
+        }
+      }
+    },
+    "Choose a different file to keep the original unchanged.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a different file to keep the original unchanged."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请选择其他文件，以保留原文件。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請選擇其他檔案，以保留原始檔案。"
+          }
+        }
+      }
+    },
+    "Search skips lines over 2 MB and split lines with unsaved edits.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search skips lines over 2 MB and split lines with unsaved edits."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索会跳过超过 2 MB 的行，以及分段显示且有未保存编辑的行。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋會略過超過 2 MB 的行，以及分段顯示且有未儲存編輯的行。"
+          }
+        }
+      }
+    },
+    "Save edits to search across changed pieces of a line.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save edits to search across changed pieces of a line."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先保存编辑，再搜索跨越已编辑分段的内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先儲存編輯，再搜尋跨越已編輯分段的內容。"
+          }
+        }
+      }
+    },
     "About TinyEdit": {
       "localizations": {
         "en": {
