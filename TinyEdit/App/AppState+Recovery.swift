@@ -289,6 +289,6 @@ extension AppState {
     private func verifyRestoredFile(_ id: UUID) async {
         // A stored external/missing state is kept even if bytes now match.
         guard session.buffers[id]?.conflict == ConflictState.none else { return }
-        await scheduleExternalFileCheck(id)?.value
+        await scheduleExternalFileCheck(id, forceHash: true)?.value
     }
 }

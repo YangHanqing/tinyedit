@@ -108,6 +108,7 @@ final class AppState {
     @ObservationIgnored var monitors: [UUID: ExternalFileMonitor] = [:]
     @ObservationIgnored var externalFileChecks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var externalFileChecksToRepeat: Set<UUID> = []
+    @ObservationIgnored var verifiedExternalFiles: [UUID: VerifiedExternalFile] = [:]
     @ObservationIgnored var readExternalFileHash: @Sendable (URL) async -> String? = ExternalFileHashReader.diskHash
     @ObservationIgnored var savingIDs: Set<UUID> = []
     @ObservationIgnored var saveQueues: [UUID: Task<Void, Never>] = [:]

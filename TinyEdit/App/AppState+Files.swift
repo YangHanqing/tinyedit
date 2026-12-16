@@ -17,6 +17,7 @@ extension AppState {
     }
 
     private func unregisterMonitor(_ id: UUID) {
+        verifiedExternalFiles[id] = nil
         monitors[id]?.unregister()
         monitors[id] = nil
     }

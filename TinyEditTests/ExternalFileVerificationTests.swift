@@ -98,4 +98,52 @@ final class ExternalFileVerificationTests: XCTestCase {
         XCTAssertTrue(b.isDirtyNow(editedID))
         await b.shutDown()
     }
+
+    func testStableFocusSkipsHashButNotificationAndSameSizeRewriteDoNot() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("TinyEditChecks-\(UUID().uuidString)")
+        let root = base.appendingPathComponent("root")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let url = base.appendingPathComponent("same-size.txt")
+        let mtime = Date(timeIntervalSince1970: 1_600_000_000)
+        try Data("before".utf8).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: url.path)
+
+        let reads = ParkedFileReads()
+        await reads.release()
+        let state = AppState(root: root, autoRestore: false)
+        state.readExternalFileHash = { url in await reads.read(url) }
+        await state.restore()
+        await state.openURLsAsync([url])
+        let id = try XCTUnwrap(state.bufferID(for: url))
+        await state.checkSelectedFileForExternalChanges()
+        // Below we call focus checks explicitly: no presenter callback is needed to detect the rewrite.
+        state.monitors[id]?.onChange = nil
+
+        for _ in 0..<3 { await state.checkSelectedFileForExternalChanges() }
+        let stableCalls = await reads.calls[url.lastPathComponent]
+        XCTAssertEqual(stableCalls, 1, "only the initial verification should hash an unchanged file")
+        XCTAssertNotNil(state.verifiedExternalFiles[id])
+
+        await state.handleExternalChange(id)
+        let notifiedCalls = await reads.calls[url.lastPathComponent]
+        XCTAssertEqual(notifiedCalls, 2, "presenter notifications still verify the bytes")
+
+        let fh = try FileHandle(forWritingTo: url)
+        try fh.write(contentsOf: Data("rewrit".utf8))
+        try fh.close()
+        try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: url.path)
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        XCTAssertEqual(attrs[.modificationDate] as? Date, mtime)
+        XCTAssertEqual((attrs[.size] as? NSNumber)?.intValue, 6)
+
+        await state.checkSelectedFileForExternalChanges()
+        let rewriteCalls = await reads.calls[url.lastPathComponent]
+        XCTAssertEqual(rewriteCalls, 3, "a same-size rewrite with the old mtime must still be checked")
+        XCTAssertEqual(state.session.buffers[id]?.conflict, .external)
+        XCTAssertEqual(state.stores[id]?.logicalString(), "before")
+        await state.shutDown()
+    }
+
 }

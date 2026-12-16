@@ -1,5 +1,13 @@
 import AppKit
 
+struct VerifiedExternalFile {
+    var url: URL
+    var store: ObjectIdentifier
+    var monitor: ObjectIdentifier
+    var acknowledgedHash: String?
+    var reading: ExternalFileHashReading
+}
+
 extension AppState {
     /// Replace the buffer with the disk version and acknowledge it. Used by
     /// Reload From Disk / Use Disk Version and Reopen with Encoding.
@@ -66,7 +74,8 @@ extension AppState {
 
     /// Focus, tab selection and restore share the read already queued for this tab. If the presenter
     /// reports a write during a read, do one trailing pass for all notifications received so far.
-    func scheduleExternalFileCheck(_ id: UUID, fromNotification: Bool = false) -> Task<Void, Never>? {
+    func scheduleExternalFileCheck(_ id: UUID, fromNotification: Bool = false,
+                                   forceHash: Bool = false) -> Task<Void, Never>? {
         guard !closing, stores[id] != nil, fileURLs[id] != nil else { return nil }
         if let check = externalFileChecks[id] {
             if fromNotification { externalFileChecksToRepeat.insert(id) }
@@ -75,16 +84,18 @@ extension AppState {
         let check = Task { [weak self] in
             guard let self else { return }
             defer { self.externalFileChecks[id] = nil }
+            var force = fromNotification || forceHash
             repeat {
                 self.externalFileChecksToRepeat.remove(id)
-                await self.verifyFileOnDisk(id)
+                await self.verifyFileOnDisk(id, forceHash: force)
+                force = true // a trailing pass was requested by a presenter notification
             } while self.externalFileChecksToRepeat.contains(id)
         }
         externalFileChecks[id] = check
         return check
     }
 
-    private func verifyFileOnDisk(_ id: UUID) async {
+    private func verifyFileOnDisk(_ id: UUID, forceHash: Bool) async {
         var waits = 0
         while !closing, savingIDs.contains(id), waits < 30 {
             try? await Task.sleep(for: .milliseconds(100))
@@ -94,13 +105,35 @@ extension AppState {
               let buffer = session.buffers[id] else { return }
         let monitor = monitors[id]
         let acknowledgedHash = buffer.diskContentHash
-        let diskHash = await ExternalFileHashReader.shared.read(url, using: readExternalFileHash)
-        // A save, reload, relocation, or newer disk notification can supersede the result.
-        guard !closing, !savingIDs.contains(id), !externalFileChecksToRepeat.contains(id),
-              fileURLs[id] == url, stores[id] === store, monitors[id] === monitor,
-              let current = session.buffers[id], current.diskContentHash == acknowledgedHash,
-              current.conflict == buffer.conflict else { return }
-        guard let diskHash else {
+        let previous: ExternalFileHashReading?
+        if !forceHash, let monitor, let cached = verifiedExternalFiles[id], cached.url == url,
+           cached.store == ObjectIdentifier(store), cached.monitor == ObjectIdentifier(monitor),
+           cached.acknowledgedHash == acknowledgedHash {
+            previous = cached.reading
+        } else {
+            previous = nil
+        }
+
+        // Recheck after asynchronous queueing and before applying; a close, save, reload, relocation,
+        // or newer disk notification can make the queued/read result obsolete.
+        let isCurrent: @MainActor @Sendable () -> Bool = { [weak self] in
+            guard let self, !self.closing, !self.savingIDs.contains(id), !self.externalFileChecksToRepeat.contains(id),
+                  self.fileURLs[id] == url, self.stores[id] === store, self.monitors[id] === monitor,
+                  let current = self.session.buffers[id], current.diskContentHash == acknowledgedHash,
+                  current.conflict == buffer.conflict else { return false }
+            return true
+        }
+        guard let reading = await ExternalFileHashReader.shared.read(url, reusing: previous, using: readExternalFileHash,
+                                                                    isCurrent: isCurrent),
+              isCurrent(), let current = session.buffers[id] else { return }
+        if let monitor, reading.fingerprint != nil {
+            verifiedExternalFiles[id] = VerifiedExternalFile(url: url, store: ObjectIdentifier(store),
+                                                             monitor: ObjectIdentifier(monitor), acknowledgedHash: acknowledgedHash,
+                                                             reading: reading)
+        } else {
+            verifiedExternalFiles[id] = nil
+        }
+        guard let diskHash = reading.hash else {
             if !FileManager.default.fileExists(atPath: url.path), current.conflict != .missing {
                 session.buffers[id]?.conflict = .missing
                 flushImmediately()
