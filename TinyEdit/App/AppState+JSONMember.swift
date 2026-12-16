@@ -46,41 +46,56 @@ struct PreviewImage: Equatable {
 }
 
 extension AppState {
-    /// Finds the member around the selection of a JSON tab, and after an edit the values the editor marks
-    /// after their lines (pictures, links, colors, times). Small documents are scanned on the spot; larger ones off the main thread
-    /// after a short pause, with the previous buttons left up meanwhile (the icons wait for the new scan).
-    /// Written only when it changes. The buttons locate the member again when clicked, so a result
-    /// that is a moment stale never decides what is copied.
+    /// Caret moves consult the current generation's index. During a build they just update the live
+    /// selection; the worker uses the latest position on completion rather than restarting for each move.
     func refreshJSONCaret(_ store: BufferTextStore? = nil) {
-        jsonCaretTask?.cancel()
-        jsonCaretTask = nil
-        guard let store = store ?? activeStore, store.id == session.selectedBufferID,
+        guard let store = store ?? activeStore, store === activeStore,
               session.buffers[store.id]?.language == .json, store.length <= JSONLocator.sizeLimit else {
+            jsonCaretTask?.cancel()
+            jsonCaretRequest = nil
+            jsonCaretIndex = nil
             return setJSONCaret(nil)
         }
-        let selection = store.viewState.selection
         let generation = store.generation
-        let needsMarks = store.jsonMarks?.generation != generation
-        if store.length <= JSONLocator.synchronousLimit {
-            let units = JSONLocator.units(of: store.textStorage.mutableString)
-            let context = JSONLocator.context(around: selection, in: units, collectMarks: needsMarks)
-            setJSONCaret(context.member.map { JSONCaretInfo($0, in: units) }, containerSize: context.size)
-            if needsMarks { setJSONMarks(context.marks, generation: generation, store: store) }
-            return
+        if let cache = jsonCaretIndex, cache.store === store, cache.generation == generation {
+            return updateJSONCaret(from: cache.index, selection: store.viewState.selection)
         }
-        jsonCaretTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(120))
-            guard let self, !Task.isCancelled, store.generation == generation else { return }
+        if let request = jsonCaretRequest, request.store === store, request.generation == generation { return }
+
+        // Open a small document without a timer; still debounce rapid small edits briefly.
+        let delay: Duration = store.length > 256 * 1024 ? .milliseconds(120)
+            : jsonCaretIndex?.store === store || jsonCaretRequest?.store === store ? .milliseconds(35) : .zero
+        jsonCaretIndex = nil
+        let previous = jsonCaretTask
+        previous?.cancel()
+        jsonCaretRequest = (store, generation)
+        jsonCaretTask = Task { [weak self, weak store] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            await previous?.value
+            guard let self, let store, !Task.isCancelled, store === self.activeStore,
+                  store.generation == generation else { return }
             let text = store.logicalString()
-            let (info, context) = await Task.detached(priority: .userInitiated) {
-                let units = Array(text.utf16)
-                let context = JSONLocator.context(around: selection, in: units, collectMarks: needsMarks)
-                return (context.member.map { JSONCaretInfo($0, in: units) }, context)
-            }.value
-            guard !Task.isCancelled, store.generation == generation else { return }
-            self.setJSONCaret(info, containerSize: context.size)
-            if needsMarks { self.setJSONMarks(context.marks, generation: generation, store: store) }
+            let work = Task.detached(priority: .userInitiated) {
+                guard !Task.isCancelled else { return nil as JSONLocator.Index? }
+                return JSONLocator.index(Array(text.utf16), isCancelled: { Task.isCancelled })
+            }
+            let index = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: { work.cancel() }
+            guard !Task.isCancelled, store === self.activeStore, store.generation == generation,
+                  self.session.buffers[store.id]?.language == .json else { return }
+            self.jsonCaretTask = nil
+            self.jsonCaretRequest = nil
+            guard let index else { return }
+            self.jsonCaretIndex = (store, generation, index)
+            self.setJSONMarks(index.marks, generation: generation, store: store)
+            self.updateJSONCaret(from: index, selection: store.viewState.selection)
         }
+    }
+
+    private func updateJSONCaret(from index: JSONLocator.Index, selection: NSRange) {
+        let context = index.context(around: selection)
+        setJSONCaret(context.member.map { JSONCaretInfo($0, in: index.units) }, containerSize: context.size)
     }
 
     private func setJSONMarks(_ values: [JSONValueMark], generation: UInt64, store: BufferTextStore) {
@@ -400,8 +415,17 @@ extension AppState {
     private func currentJSONMember() -> (member: JSONMember, units: [UInt16])? {
         guard let store = activeStore, selectedBuffer?.language == .json, store.length <= JSONLocator.sizeLimit
         else { return nil }
-        let units = JSONLocator.units(of: store.textStorage.mutableString)
-        guard let member = JSONLocator.member(around: store.viewState.selection, in: units) else {
+        let units: [UInt16]
+        let member: JSONMember?
+        if let cache = jsonCaretIndex, cache.store === store, cache.generation == store.generation {
+            units = cache.index.units
+            member = cache.index.context(around: store.viewState.selection).member
+        } else {
+            // An explicit Copy/Open/Decode still works while the current generation is being indexed.
+            units = JSONLocator.units(of: store.textStorage.mutableString)
+            member = JSONLocator.member(around: store.viewState.selection, in: units)
+        }
+        guard let member else {
             setJSONCaret(nil)
             showToast(String(localized: "No JSON value at the cursor"))
             return nil

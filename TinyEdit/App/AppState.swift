@@ -143,6 +143,8 @@ final class AppState {
     @ObservationIgnored var diffTask: Task<Void, Never>?
     @ObservationIgnored var selectionStatsTask: Task<Void, Never>?
     @ObservationIgnored var jsonCaretTask: Task<Void, Never>?
+    @ObservationIgnored var jsonCaretRequest: (store: BufferTextStore, generation: UInt64)?
+    @ObservationIgnored var jsonCaretIndex: (store: BufferTextStore, generation: UInt64, index: JSONLocator.Index)?
     /// Decoding or downloading the picture for `jsonValueCard`.
     @ObservationIgnored var jsonValueTask: Task<Void, Never>?
     @ObservationIgnored var selectionActionsTask: Task<Void, Never>?
@@ -372,7 +374,10 @@ final class AppState {
         previewBlocks = []
         previewReader.beginDocument(identity: session.selectedBufferID)
         applyPreviewConcealment()
-        if let doc = activeLargeFile { return activateLargeFile(doc) }
+        if let doc = activeLargeFile {
+            refreshJSONCaret()
+            return activateLargeFile(doc)
+        }
         if largeStatus != nil { largeStatus = nil }
         guard let b = selectedBuffer, let store = stores[b.id] else { return }
         Task { await checkSelectedFileForExternalChanges() }
@@ -401,6 +406,7 @@ final class AppState {
             schedulePreview()
             refreshFindMatches(delay: .milliseconds(150))
             refreshSelectionActions(store)
+            if lang == .json { refreshJSONCaret(store) }
         }
         // Hide a paste-decode card on the first real edit. A paste itself is not one: recognition
         // runs when paste returns, and a keystroke that finds the card already hidden writes nothing.
