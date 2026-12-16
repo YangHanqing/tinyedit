@@ -312,7 +312,9 @@ final class AppStateIntegrationTests: XCTestCase {
         await s.openURLsAsync([f])
         let id = try XCTUnwrap(s.session.selectedBufferID)
         let store = try XCTUnwrap(s.stores[id])
+        s.host.activate(store, settings: s.settings) // normally done by EditorView
         s.host.textView.insertText("+mine", replacementRange: NSRange(location: 3, length: 0))
+        XCTAssertEqual(store.logicalString(), "one+mine")
         XCTAssertTrue(store.undoManager.canUndo)
         try Data("two".utf8).write(to: f)
         await s.handleExternalChange(id)
@@ -354,7 +356,9 @@ final class AppStateIntegrationTests: XCTestCase {
         await s.openURLsAsync([f])
         let id = try XCTUnwrap(s.session.selectedBufferID)
         let store = try XCTUnwrap(s.stores[id])
+        s.host.activate(store, settings: s.settings) // normally done by EditorView
         s.host.textView.insertText("+mine", replacementRange: NSRange(location: 3, length: 0))
+        XCTAssertEqual(store.logicalString(), "one+mine")
         try Data("two".utf8).write(to: f)
         await s.handleExternalChange(id)
         XCTAssertEqual(s.session.buffers[id]?.conflict, .external)
