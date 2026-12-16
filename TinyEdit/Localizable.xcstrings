@@ -23,6 +23,36 @@
             "state": "translated",
             "value": "符合項目位於分段顯示的行中，請用「全部取代」。"
           }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分割表示された行の一致箇所を置換するには、「すべてを置換」を使ってください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "나뉘어 표시되는 줄의 검색 결과를 대치하려면 ‘모두 대치’를 사용하세요."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verwende „Alle ersetzen“ für Treffer in einer aufgeteilten Zeile."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utilisez « Tout remplacer » pour remplacer une occurrence dans une ligne scindée."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa «Reemplazar todo» para reemplazar una coincidencia en una línea dividida."
+          }
         }
       }
     },
@@ -44,6 +74,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "取代結果過大，未取代任何符合項目。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置換結果が大きすぎます。置換は行われませんでした。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대치 결과가 너무 큽니다. 아무 항목도 대치하지 않았습니다."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Ergebnis der Ersetzung ist zu groß. Es wurden keine Treffer ersetzt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le résultat du remplacement est trop volumineux. Aucune occurrence n’a été remplacée."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El resultado del reemplazo es demasiado grande. No se reemplazó ninguna coincidencia."
           }
         }
       }
@@ -67,6 +127,36 @@
             "state": "translated",
             "value": "有一行過長或含未儲存的編輯，無法安全搜尋。未取代任何符合項目。"
           }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "長すぎる行、または未保存の変更がある行を安全に検索できません。置換は行われませんでした。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "줄이 너무 길거나 저장되지 않은 변경 사항이 있어 안전하게 검색할 수 없습니다. 아무 항목도 대치하지 않았습니다."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine Zeile ist zu lang für eine sichere Suche oder enthält ungesicherte Änderungen. Es wurden keine Treffer ersetzt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une ligne est trop longue pour être parcourue sans risque ou contient des modifications non enregistrées. Aucune occurrence n’a été remplacée."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una línea es demasiado larga para buscar en ella con seguridad o contiene cambios sin guardar. No se reemplazó ninguna coincidencia."
+          }
         }
       }
     },
@@ -88,6 +178,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "請先儲存編輯，再取代跨越顯示分段的符合項目。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示上の分割をまたぐ一致箇所を置換するには、先に編集内容を保存してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "여러 표시 구간에 걸친 검색 결과를 대치하려면 먼저 편집 내용을 저장하세요."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sichere zuerst deine Änderungen, um einen Treffer über mehrere Anzeigeabschnitte hinweg zu ersetzen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enregistrez vos modifications avant de remplacer une occurrence qui chevauche plusieurs segments d’affichage."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Guarda los cambios antes de reemplazar una coincidencia que abarca varios segmentos de la línea."
           }
         }
       }
@@ -111,6 +231,36 @@
             "state": "translated",
             "value": "符合項目跨越顯示分段"
           }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一致箇所が表示上の分割をまたいでいます"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "검색 결과가 여러 표시 구간에 걸쳐 있습니다"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Treffer erstreckt sich über mehrere Anzeigeabschnitte"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une occurrence chevauche plusieurs segments d’affichage"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una coincidencia abarca varios segmentos de la línea"
+          }
         }
       }
     },
@@ -132,6 +282,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "在新檔案中取代符合項目"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいファイルで一致箇所を置換"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 파일에서 검색 결과 대치"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treffer in einer neuen Datei ersetzen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remplacer les occurrences dans un nouveau fichier"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reemplazar coincidencias en otro archivo"
           }
         }
       }
@@ -155,6 +335,36 @@
             "state": "translated",
             "value": "請選擇其他檔案，以保留原始檔案。"
           }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のファイルを変更しないように、別のファイルを選んでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "원본을 그대로 두려면 다른 파일을 선택하세요."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle eine andere Datei, damit das Original unverändert bleibt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisissez un autre fichier pour conserver l’original intact."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elige otro archivo para conservar el original sin cambios."
+          }
         }
       }
     },
@@ -177,6 +387,36 @@
             "state": "translated",
             "value": "搜尋會略過超過 2 MB 的行，以及分段顯示且有未儲存編輯的行。"
           }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検索では、2 MB を超える行と、未保存の変更がある分割表示の行をスキップします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "검색 시 2 MB가 넘는 줄과 저장되지 않은 변경 사항이 있는 분할 표시 줄은 건너뜁니다."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Suche überspringt Zeilen über 2 MB und aufgeteilte Zeilen mit ungesicherten Änderungen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La recherche ignore les lignes de plus de 2 Mo et les lignes scindées contenant des modifications non enregistrées."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La búsqueda omite las líneas de más de 2 MB y las líneas divididas con cambios sin guardar."
+          }
         }
       }
     },
@@ -198,6 +438,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "請先儲存編輯，再搜尋跨越已編輯分段的內容。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "編集した分割箇所をまたいで検索するには、編集内容を保存してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "수정된 표시 구간을 가로질러 검색하려면 편집 내용을 저장하세요."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sichere die Änderungen, um über bearbeitete Abschnitte einer Zeile hinweg zu suchen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enregistrez les modifications pour rechercher du texte à cheval sur des segments modifiés d’une ligne."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Guarda los cambios para buscar coincidencias que abarcan segmentos modificados de una línea."
           }
         }
       }
