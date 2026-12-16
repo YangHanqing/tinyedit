@@ -191,6 +191,8 @@ final class EditorSlotTests: XCTestCase {
         XCTAssertEqual(replaceEditor.string, #"$1\r\n"#)
         XCTAssertEqual(replaceEditor.selectedRange(), NSRange(location: 0, length: 6))
         state.replaceAll()
+        let regexReplacement = try XCTUnwrap(state.findReplaceTask)
+        await regexReplacement.value
         XCTAssertEqual(textView.string, "a,\nb,\nc")
 
         state.find.regex = false
@@ -209,6 +211,8 @@ final class EditorSlotTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(state.find.replacement, "B\nD")
         state.replaceAll()
+        let literalReplacement = try XCTUnwrap(state.findReplaceTask)
+        await literalReplacement.value
         XCTAssertEqual(textView.string, "a,\nB\nD,\nc")
     }
 
