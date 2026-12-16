@@ -62,20 +62,31 @@ final class BufferTextStore: NSObject, NSTextStorageDelegate {
 
     func highlightApplied() { unhighlightedEdits = nil }
 
-    /// Rebuilds the line index and indent guess off the main thread, 50 ms after the last request.
+    /// A large/coalesced edit or an initial load needs a rebuild. Only one worker per buffer
+    /// builds the index at a time; the obsolete worker observes cancellation while scanning.
     func scheduleLineIndex(delay: Duration = .milliseconds(50)) {
-        lineIndexTask?.cancel()
+        let previous = lineIndexTask
+        previous?.cancel()
         lineIndexTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            await previous?.value
             guard !Task.isCancelled, let self else { return }
             let gen = generation
-            let text = logicalString()
-            let (index, indent) = await Task.detached(priority: .utility) {
-                (LineIndex.build(text, generation: gen), IndentDetector.detect(text))
-            }.value
+            let needsIndex = lineIndex?.generation != gen
+            let ns = textStorage.mutableString
+            let text = needsIndex ? logicalString()
+                : ns.substring(with: NSRange(location: 0, length: min(ns.length, IndentDetector.sampleLimit)))
+            let work = Task.detached(priority: .utility) {
+                let index = needsIndex ? LineIndex.build(text, generation: gen, isCancelled: { Task.isCancelled }) : nil
+                return (index, IndentDetector.detect(text, isCancelled: { Task.isCancelled }))
+            }
+            let (index, indent) = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: { work.cancel() }
             guard !Task.isCancelled, gen == generation else { return }
-            lineIndex = index
+            if let index { lineIndex = index }
             detectedIndent = indent
+            lineIndexTask = nil
             onLineIndexUpdated?()
         }
     }
@@ -127,7 +138,12 @@ final class BufferTextStore: NSObject, NSTextStorageDelegate {
             if !changeMarkers.isEmpty {
                 changeMarkers = ChangeMarker.adjusting(changeMarkers, editedRange: editedRange, delta: delta)
             }
-            scheduleLineIndex()
+            let updated = lineIndex?.update(textStorage.mutableString, range: editedRange,
+                                            delta: delta, generation: generation) ?? false
+            if !updated || editedRange.location < IndentDetector.sampleLimit || lineIndexTask != nil {
+                scheduleLineIndex()
+            }
+            if updated { onLineIndexUpdated?() }
             onCharactersEdited?(self)
         }
     }

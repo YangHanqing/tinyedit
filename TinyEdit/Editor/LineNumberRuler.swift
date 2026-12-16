@@ -62,9 +62,9 @@ final class LineNumberRuler: NSRulerView {
         }
 
         let origin = tv.textContainerOrigin
-        // The generation-tagged index may lag the text by a few ms while typing; a stale index is drawn
-        // rather than flickering the gutter blank.
-        guard let index = store.lineIndex, store.length > 0 else {
+        // Local edits update synchronously. A large replacement can briefly lack a current index;
+        // do not label the new document with offsets from what it replaced.
+        guard let index = store.lineIndex, index.generation == store.generation, store.length > 0 else {
             if store.length == 0 { draw(1, atTextViewY: origin.y, lineHeight: tv.font.map { $0.boundingRectForFont.height } ?? 14) }
             return
         }

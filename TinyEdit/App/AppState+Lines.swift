@@ -91,7 +91,7 @@ extension AppState {
         let ns = store.textStorage.mutableString
         var start = 0
         if let index = store.lineIndex, index.generation == store.generation {
-            start = index.starts[min(line, index.lineCount) - 1]
+            start = index.start(of: min(line, index.lineCount))
         } else {
             var current = 1
             while current < line, start < ns.length {

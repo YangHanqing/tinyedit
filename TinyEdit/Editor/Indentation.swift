@@ -34,9 +34,11 @@ enum IndentStyle: Equatable, Sendable {
 }
 
 enum IndentDetector {
+    static let sampleLimit = 1 << 20
     /// Guesses the indent style from leading whitespace. Nil when nothing is indented, so Settings applies.
     /// Bounded by `maxLines` indented lines and `maxUnits` UTF-16 units; runs off the main thread.
-    static func detect(_ text: String, maxLines: Int = 2000, maxUnits: Int = 1 << 20) -> IndentStyle? {
+    static func detect(_ text: String, maxLines: Int = 2000, maxUnits: Int = sampleLimit,
+                       isCancelled: () -> Bool = { false }) -> IndentStyle? {
         var tabLines = 0, spaceLines = 0
         var steps = [Int](repeating: 0, count: 9)   // indent increase between neighboring lines, 2...8
         var previous = 0                            // spaces of the last non-blank line; -1 after a TAB line
@@ -44,6 +46,7 @@ enum IndentDetector {
         var spaces = 0, tabs = 0
         var scanned = 0
         for u in text.utf16 {
+            if scanned & 0xFFF == 0, isCancelled() { return nil }
             scanned += 1
             if scanned > maxUnits || tabLines + spaceLines >= maxLines { break }
             if u == 0x0A {

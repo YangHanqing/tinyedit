@@ -10,7 +10,7 @@ enum LineColumn {
         let loc = max(0, min(location, text.length))
         if let index, loc <= index.indexedLength {
             let line = index.line(containing: loc)
-            return (line, loc - index.starts[line - 1] + 1)
+            return (line, loc - index.start(of: line) + 1)
         }
         var lineStart = 0
         var i = loc

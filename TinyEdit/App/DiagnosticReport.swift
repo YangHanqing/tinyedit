@@ -104,7 +104,7 @@ enum DiagnosticReport {
                 } else if let store = state.stores[buffer.id] {
                     let text = store.textStorage.string as NSString
                     parts.append("\(text.length) UTF-16 units")
-                    if let index = store.lineIndex { parts.append("\(index.starts.count) lines") }
+                    if let index = store.lineIndex { parts.append("\(index.lineCount) lines") }
                 } else {
                     parts.append("no text store")
                 }
