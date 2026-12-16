@@ -58,28 +58,48 @@ extension AppState {
         String(localized: "Reloaded: \(title)") + (changes?.summary.map { " (\($0))" } ?? "")
     }
 
-    /// In-session `presentedItemDidChange`, after self-write filtering (hash compare plus save-in-flight wait).
+    /// A presenter notification can report a write that happened after an in-flight read began.
     func handleExternalChange(_ id: UUID) async {
         if largeFiles[id] != nil { return scheduleLargeFileDiskCheck(id) }
+        await scheduleExternalFileCheck(id, fromNotification: true)?.value
+    }
+
+    /// Focus, tab selection and restore share the read already queued for this tab. If the presenter
+    /// reports a write during a read, do one trailing pass for all notifications received so far.
+    func scheduleExternalFileCheck(_ id: UUID, fromNotification: Bool = false) -> Task<Void, Never>? {
+        guard !closing, stores[id] != nil, fileURLs[id] != nil else { return nil }
+        if let check = externalFileChecks[id] {
+            if fromNotification { externalFileChecksToRepeat.insert(id) }
+            return check
+        }
+        let check = Task { [weak self] in
+            guard let self else { return }
+            defer { self.externalFileChecks[id] = nil }
+            repeat {
+                self.externalFileChecksToRepeat.remove(id)
+                await self.verifyFileOnDisk(id)
+            } while self.externalFileChecksToRepeat.contains(id)
+        }
+        externalFileChecks[id] = check
+        return check
+    }
+
+    private func verifyFileOnDisk(_ id: UUID) async {
         var waits = 0
-        while savingIDs.contains(id), waits < 30 {
+        while !closing, savingIDs.contains(id), waits < 30 {
             try? await Task.sleep(for: .milliseconds(100))
             waits += 1
         }
-        guard !savingIDs.contains(id), let url = fileURLs[id], let buffer = session.buffers[id] else { return }
+        guard !closing, !savingIDs.contains(id), let url = fileURLs[id], let store = stores[id],
+              let buffer = session.buffers[id] else { return }
+        let monitor = monitors[id]
         let acknowledgedHash = buffer.diskContentHash
-        // Stream raw bytes into SHA-256 directly: avoids decoding/re-encoding/normalizing the file on every
-        // focus or tab switch, and still detects external overwrites with binary or non-UTF-8 bytes.
-        let diskHash = await Task.detached(priority: .utility) { () -> String? in
-            do { return try FileLoader.rawHash(of: url) }
-            catch FileOpenError.fileTooLarge(let bytes) {
-                let date = FileLoader.regularFileStats(at: url)?.modificationDate
-                return "oversize:\(bytes):\(date?.timeIntervalSinceReferenceDate ?? 0)"
-            } catch { return nil }
-        }.value
-        // A save, reload or relocation during the read makes this result obsolete.
-        guard !savingIDs.contains(id), fileURLs[id] == url,
-              let current = session.buffers[id], current.diskContentHash == acknowledgedHash else { return }
+        let diskHash = await ExternalFileHashReader.shared.read(url, using: readExternalFileHash)
+        // A save, reload, relocation, or newer disk notification can supersede the result.
+        guard !closing, !savingIDs.contains(id), !externalFileChecksToRepeat.contains(id),
+              fileURLs[id] == url, stores[id] === store, monitors[id] === monitor,
+              let current = session.buffers[id], current.diskContentHash == acknowledgedHash,
+              current.conflict == buffer.conflict else { return }
         guard let diskHash else {
             if !FileManager.default.fileExists(atPath: url.path), current.conflict != .missing {
                 session.buffers[id]?.conflict = .missing
@@ -115,7 +135,8 @@ extension AppState {
     /// without coordinated writes. Reading and hashing happen off the main thread.
     func checkSelectedFileForExternalChanges() async {
         guard launchGateOpen, let id = session.selectedBufferID else { return }
-        await handleExternalChange(id)
+        if largeFiles[id] != nil { return scheduleLargeFileDiskCheck(id) }
+        await scheduleExternalFileCheck(id)?.value
     }
 
     func handleDeleted(_ id: UUID) async {

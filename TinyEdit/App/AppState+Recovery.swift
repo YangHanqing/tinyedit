@@ -214,13 +214,9 @@ extension AppState {
             session.selectedBufferID = session.tabOrder.first
         }
 
-        // Files that changed on disk while the app was closed are checked before the gate opens.
-        // Together, not one after another: each one reads and hashes its file off the main thread, and with
-        // many file tabs the wait in a row is what kept ⌘N and opened files waiting after launch.
-        let restored = session.tabOrder.filter { fileURLs[$0] != nil || session.buffers[$0]?.fileBookmark != nil }
-        await withTaskGroup(of: Void.self) { group in
-            for id in restored { group.addTask { @MainActor in await self.verifyRestoredFile(id) } }
-        }
+        // Capture recovered file tabs before opening queued URLs. Their snapshots become available
+        // immediately; only the work below the gate waits for the disk checks.
+        let restored = session.tabOrder.filter { fileURLs[$0] != nil && stores[$0] != nil }
 
         let queued = pendingURLs
         pendingURLs = []
@@ -244,6 +240,7 @@ extension AppState {
         await runPendingCommandLineRequests()
         if session.tabOrder.isEmpty { newTab() }
         DispatchQueue.main.async { [host] in host.focus() }
+        await verifyRestoredFiles(restored)
     }
 
     /// Resolve the bookmark, start access, refresh a stale bookmark, register the presenter.
@@ -273,11 +270,25 @@ extension AppState {
         }
     }
 
-    /// The manifest's `diskContentHash` is the last acknowledged disk generation. Launch never treats a
-    /// fresh stat as an acknowledgement.
+    /// Keep at most two restored tabs queued per window so opening/selecting a different file can
+    /// start its own check without waiting behind the whole session. The shared reader also limits
+    /// total concurrency across windows. Awaiting restore still waits for these initial checks.
+    private func verifyRestoredFiles(_ restored: [UUID]) async {
+        let selected = session.selectedBufferID
+        var remaining = (restored.filter { $0 == selected } + restored.filter { $0 != selected }).makeIterator()
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<ExternalFileHashReader.maxConcurrentReads {
+                if let id = remaining.next() { group.addTask { @MainActor in await self.verifyRestoredFile(id) } }
+            }
+            while await group.next() != nil, !closing, let id = remaining.next() {
+                group.addTask { @MainActor in await self.verifyRestoredFile(id) }
+            }
+        }
+    }
+
     private func verifyRestoredFile(_ id: UUID) async {
-        guard fileURLs[id] != nil, let buffer = session.buffers[id], stores[id] != nil else { return }
-        if buffer.conflict != .none { return } // stored external/missing is kept even if bytes now match
-        await handleExternalChange(id)
+        // A stored external/missing state is kept even if bytes now match.
+        guard session.buffers[id]?.conflict == ConflictState.none else { return }
+        await scheduleExternalFileCheck(id)?.value
     }
 }
