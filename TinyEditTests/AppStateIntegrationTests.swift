@@ -295,9 +295,82 @@ final class AppStateIntegrationTests: XCTestCase {
         XCTAssertEqual(s.session.buffers[id]?.diskContentHash, ack)
         XCTAssertEqual(s.session.buffers[id]?.conflict, .external)
         XCTAssertNotNil(s.banner)
-        await s.reloadFromDisk(id)
+        let reload = try XCTUnwrap(s.applyConflictAction(.reloadFromDisk) { _ in
+            XCTFail("Clean tabs must reload without a discard prompt")
+            return .alertFirstButtonReturn
+        })
+        await reload.value
         XCTAssertEqual(s.stores[id]?.logicalString(), "two")
         XCTAssertFalse(s.session.buffers[id]!.dirty)
+        XCTAssertEqual(s.session.buffers[id]?.conflict, ConflictState.none)
+    }
+
+    func testCancelReloadOfDirtyTabKeepsTextUndoAndConflictRecovery() async throws {
+        let f = files.appendingPathComponent("cancel-reload.txt")
+        try Data("one".utf8).write(to: f)
+        let s = await launch()
+        await s.openURLsAsync([f])
+        let id = try XCTUnwrap(s.session.selectedBufferID)
+        let store = try XCTUnwrap(s.stores[id])
+        s.host.textView.insertText("+mine", replacementRange: NSRange(location: 3, length: 0))
+        XCTAssertTrue(store.undoManager.canUndo)
+        try Data("two".utf8).write(to: f)
+        await s.handleExternalChange(id)
+        XCTAssertTrue(s.banner?.actions.contains(where: { $0.action == .saveAs }) == true)
+        let conflict = try XCTUnwrap(s.session.buffers[id]?.externalChange)
+        let generation = store.generation
+
+        var prompts = 0
+        let reload = try XCTUnwrap(s.applyConflictAction(.reloadFromDisk) { alert in
+            prompts += 1
+            XCTAssertEqual(alert.buttons.map(\.title), [String(localized: "Cancel"), String(localized: "Discard Changes")])
+            XCTAssertEqual(alert.buttons[0].keyEquivalent, "\r")
+            XCTAssertTrue(alert.buttons[1].hasDestructiveAction)
+            return .alertFirstButtonReturn
+        })
+        await reload.value
+
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(store.logicalString(), "one+mine")
+        XCTAssertEqual(store.generation, generation)
+        XCTAssertTrue(s.isDirtyNow(id))
+        XCTAssertEqual(s.session.buffers[id]?.conflict, .external)
+        XCTAssertEqual(s.session.buffers[id]?.externalChange, conflict)
+        XCTAssertTrue(s.banner?.actions.contains(where: { $0.action == .saveAs }) == true)
+        let flushed = await s.performFlush()
+        XCTAssertTrue(flushed)
+        let restored = await launch()
+        XCTAssertEqual(restored.stores[id]?.logicalString(), "one+mine")
+        XCTAssertEqual(restored.session.buffers[id]?.conflict, .external)
+        store.undoManager.undo()
+        XCTAssertEqual(store.logicalString(), "one")
+        XCTAssertEqual(try String(contentsOf: f, encoding: .utf8), "two")
+    }
+
+    func testConfirmReloadOfDirtyTabUsesDiskWithoutUndo() async throws {
+        let f = files.appendingPathComponent("confirm-reload.txt")
+        try Data("one".utf8).write(to: f)
+        let s = await launch()
+        await s.openURLsAsync([f])
+        let id = try XCTUnwrap(s.session.selectedBufferID)
+        let store = try XCTUnwrap(s.stores[id])
+        s.host.textView.insertText("+mine", replacementRange: NSRange(location: 3, length: 0))
+        try Data("two".utf8).write(to: f)
+        await s.handleExternalChange(id)
+        XCTAssertEqual(s.session.buffers[id]?.conflict, .external)
+
+        var prompts = 0
+        let reload = try XCTUnwrap(s.applyConflictAction(.reloadFromDisk) { alert in
+            prompts += 1
+            XCTAssertEqual(alert.informativeText, String(localized: "Your unsaved changes will be lost. This can’t be undone."))
+            return .alertSecondButtonReturn
+        })
+        await reload.value
+
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(store.logicalString(), "two")
+        XCTAssertFalse(store.undoManager.canUndo)
+        XCTAssertFalse(s.isDirtyNow(id))
         XCTAssertEqual(s.session.buffers[id]?.conflict, ConflictState.none)
     }
 

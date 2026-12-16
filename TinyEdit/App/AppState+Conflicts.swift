@@ -155,28 +155,47 @@ extension AppState {
         flushImmediately()
     }
 
-    func applyConflictAction(_ action: ConflictAction) {
-        guard let id = session.selectedBufferID else { return }
+    @discardableResult
+    func applyConflictAction(_ action: ConflictAction,
+                             presentReloadConfirmation: (@MainActor (NSAlert) -> NSApplication.ModalResponse)? = nil) -> Task<Void, Never>? {
+        guard let id = session.selectedBufferID else { return nil }
         switch action {
         case .reloadFromDisk:
-            Task { await reloadFromDisk(id) }
+            return Task { await reloadFromDisk(id, presentConfirmation: presentReloadConfirmation) }
         case .keepMyVersion:
             // The conflict stays, so the tab keeps its warning glyph; only the banner hides.
             let hash = session.buffers[id]?.externalChange?.hash
             session.buffers[id]?.externalChange = ExternalChange(hash: hash, kept: true)
         case .saveAs:
-            Task { _ = await saveAsFlow(id) }
+            return Task { _ = await saveAsFlow(id) }
         case .relocate:
             relocate(id)
         case .copyEdits:
             copyLargeFileEdits(id)
         }
+        return nil
     }
 
-    func reloadFromDisk(_ id: UUID) async {
+    func reloadFromDisk(_ id: UUID,
+                        presentConfirmation: (@MainActor (NSAlert) -> NSApplication.ModalResponse)? = nil) async {
         if largeFiles[id] != nil { return await reloadLargeFile(id) }
         guard let url = fileURLs[id], let encoding = session.buffers[id]?.encoding, let store = stores[id] else { return }
         let gen = store.generation
+        if isDirtyNow(id) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = String(localized: "Reload From Disk")
+            alert.informativeText = String(localized: "Your unsaved changes will be lost. This can’t be undone.")
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            alert.addButton(withTitle: String(localized: "Discard Changes"))
+            alert.buttons[0].keyEquivalent = "\r"
+            alert.buttons[0].keyEquivalentModifierMask = []
+            alert.buttons[1].keyEquivalent = ""
+            alert.buttons[1].hasDestructiveAction = true
+            guard (presentConfirmation?(alert) ?? alert.runModal()) == .alertSecondButtonReturn,
+                  fileURLs[id] == url,
+                  textUnchanged(id, store: store, since: gen) else { return }
+        }
         let result = await Task.detached(priority: .userInitiated) {
             Result { try FileLoader.load(from: url, decoding: .prefer(encoding)) }
         }.value
@@ -188,7 +207,7 @@ extension AppState {
         case .failure:
             return showToast(String(localized: "Could not open file"), error: true)
         }
-        guard textUnchanged(id, store: store, since: gen) else { return }
+        guard fileURLs[id] == url, textUnchanged(id, store: store, since: gen) else { return }
         await applyDiskVersion(loaded, to: id)
     }
 
