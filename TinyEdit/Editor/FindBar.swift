@@ -89,6 +89,8 @@ struct FindBar: View {
         .onChange(of: find.query) { _, _ in appState.findQueryChanged() }
         .onChange(of: find.caseSensitive) { _, _ in appState.findQueryChanged() }
         .onChange(of: find.regex) { _, _ in appState.findQueryChanged() }
+        .onChange(of: find.replacement) { _, _ in appState.cancelFindReplace() }
+        .onChange(of: find.showReplace) { _, visible in if !visible { appState.cancelFindReplace() } }
     }
 
     private func updateFocus(_ field: Field, active: Bool) {

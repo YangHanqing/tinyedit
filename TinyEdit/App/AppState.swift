@@ -101,6 +101,7 @@ final class AppState {
     @ObservationIgnored var highlight: HighlightController!
     @ObservationIgnored var findMatches: FindMatchController!
     @ObservationIgnored var findStepTask: Task<Void, Never>?
+    @ObservationIgnored var findReplaceTask: Task<Void, Never>?
     /// Where typing in the find field searches from: the selection when find opened, then each match moved to.
     @ObservationIgnored var findAnchor = 0
     @ObservationIgnored var fileURLs: [UUID: URL] = [:]
@@ -365,6 +366,7 @@ final class AppState {
 
     /// Called whenever the visible buffer changes (tab switch, close, restore).
     func activeBufferChanged() {
+        cancelFindReplace()
         findStepTask?.cancel()
         findStepTask = nil
         previewBlocks = []
@@ -393,6 +395,7 @@ final class AppState {
         scheduleDirtyCheck(id)
         scheduleFlush()
         if let lang = session.buffers[id]?.language, id == session.selectedBufferID {
+            cancelFindReplace()
             highlight.schedule(store: store, language: lang,
                                delay: store.length <= HighlightPolicy.promptLimit ? .zero : .milliseconds(200))
             schedulePreview()

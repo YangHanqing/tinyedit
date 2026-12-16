@@ -82,13 +82,15 @@ enum CurlResultBody: Equatable, Sendable {
 
 @Observable
 final class FindModel {
-    var visible = false
-    var showReplace = false
-    var query = ""
-    var replacement = ""
-    var caseSensitive = false
+    /// Invalidates pending Replace All even if a control changes right back to its old value.
+    @ObservationIgnored private(set) var replaceRevision: UInt64 = 0
+    var visible = false { didSet { if visible != oldValue { replaceRevision &+= 1 } } }
+    var showReplace = false { didSet { if showReplace != oldValue { replaceRevision &+= 1 } } }
+    var query = "" { didSet { if query != oldValue { replaceRevision &+= 1 } } }
+    var replacement = "" { didSet { if replacement != oldValue { replaceRevision &+= 1 } } }
+    var caseSensitive = false { didSet { if caseSensitive != oldValue { replaceRevision &+= 1 } } }
     /// The query is a regular expression (ICU syntax; `^`/`$` at line breaks).
-    var regex = false
+    var regex = false { didSet { if regex != oldValue { replaceRevision &+= 1 } } }
     /// `regex` is on and the query does not compile.
     var invalidPattern = false
     /// Matches in the active buffer; nil while the query is empty or not yet searched.

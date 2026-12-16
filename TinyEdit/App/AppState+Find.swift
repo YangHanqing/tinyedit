@@ -52,6 +52,7 @@ extension AppState {
     }
 
     func hideFind() {
+        cancelFindReplace()
         findStepTask?.cancel()
         findStepTask = nil
         if let doc = activeLargeFile {
@@ -70,6 +71,7 @@ extension AppState {
     /// Typing in the find field or toggling case: count and highlight again, and select the first
     /// match from where the search started.
     func findQueryChanged() {
+        cancelFindReplace()
         findStepTask?.cancel()
         findStepTask = nil
         let invalid = find.regex && !find.query.isEmpty && FindPattern.regex(find.query, caseSensitive: true) == nil
@@ -210,43 +212,63 @@ extension AppState {
         findNext()
     }
 
+    func cancelFindReplace() {
+        findReplaceTask?.cancel()
+        findReplaceTask = nil
+    }
+
     func replaceAll() {
+        cancelFindReplace()
         if activeLargeFile != nil { return largeReplaceAll() }
-        guard !find.query.isEmpty, let ns = liveText else { return }
-        var ranges: [NSRange] = []
-        var replacements: [String] = []
-        let template = FindPattern.replacementTemplate(find.replacement, regex: find.regex)
-        if find.regex {
-            guard let re = findRegex else { return }
-            let snapshot = ns.copy() as! NSString
-            for m in FindPattern.matches(re, in: snapshot) {
-                ranges.append(m.range)
-                replacements.append(re.replacementString(for: m, in: snapshot as String, offset: 0, template: template))
-            }
-        } else {
-            var from = 0
-            while from <= ns.length {
-                let r = ns.range(of: find.query, options: searchOptions, range: NSRange(location: from, length: ns.length - from))
-                if r.location == NSNotFound { break }
-                ranges.append(r)
-                replacements.append(template)
-                from = r.location + max(r.length, 1)
-            }
-        }
-        guard !ranges.isEmpty else { return }
         let tv = host.textView
-        let um = tv.undoManager
-        tv.breakUndoCoalescing()
-        um?.beginUndoGrouping()
-        tv.textStorage?.beginEditing()
-        var appliedAny = false
-        for (r, replacement) in zip(ranges, replacements).reversed() where tv.shouldChangeText(in: r, replacementString: replacement) {
-            tv.replaceCharacters(in: r, with: replacement)
-            appliedAny = true
+        guard find.visible, find.showReplace, !find.query.isEmpty, let store = activeStore, host.activeStore === store,
+              diff == nil, !previewFull, !closing, !transferring, tv.isEditable, !tv.hasMarkedText() else { return }
+        findStepTask?.cancel()
+        findStepTask = nil
+
+        let query = find.query
+        let replacement = find.replacement
+        let caseSensitive = find.caseSensitive
+        let regex = find.regex
+        let findModel = find
+        let findRevision = find.replaceRevision
+        let generation = store.generation
+        let swap = host.contentSwaps
+        let text = store.logicalString()
+        let selection = tv.selectedRanges.map(\.rangeValue)
+        findReplaceTask = Task { [weak self, weak store] in
+            guard !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self?.findReplaceTask = nil } }
+            let work = Task.detached(priority: .userInitiated) {
+                FindReplacePlan.build(text: text, query: query, replacement: replacement,
+                                      caseSensitive: caseSensitive, regex: regex, selections: selection)
+            }
+            let plan = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard let self, let store, let plan, !Task.isCancelled,
+                  self.activeStore === store, self.host.activeStore === store, self.host.contentSwaps == swap,
+                  store.generation == generation, self.find === findModel, self.find.replaceRevision == findRevision,
+                  self.diff == nil, !self.previewFull, !self.closing, !self.transferring else { return }
+            // The single text edit below calls back into characterEdited. It must not cancel itself.
+            self.findReplaceTask = nil
+            self.applyFindReplace(plan, originalSelection: selection)
         }
-        tv.textStorage?.endEditing()
-        if appliedAny { tv.didChangeText() }
-        um?.endUndoGrouping()
-        showToast(String(localized: "Replaced \(ranges.count)"))
+    }
+
+    private func applyFindReplace(_ plan: FindReplacePlan, originalSelection: [NSRange]) {
+        let tv = host.textView
+        guard tv.isEditable, !tv.hasMarkedText() else { return }
+        let selection = tv.selectedRanges.map(\.rangeValue)
+        let projected = selection == originalSelection ? plan.selections : selection.map { plan.projectMovedSelection($0) }
+        let undo = tv.undoManager
+        tv.breakUndoCoalescing()
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping() }
+        guard tv.shouldChangeText(in: plan.range, replacementString: plan.text) else { return }
+        tv.replaceCharacters(in: plan.range, with: plan.text)
+        tv.didChangeText()
+        var seen = Set<NSRange>()
+        let ranges = projected.filter { seen.insert($0).inserted }.map { NSValue(range: $0) }
+        tv.setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false)
+        showToast(String(localized: "Replaced \(plan.count)"))
     }
 }
