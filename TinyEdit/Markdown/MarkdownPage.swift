@@ -8,6 +8,7 @@ struct MarkdownPage: View {
     /// A new value starts a new scroll position and drops a pending heading jump.
     var identity: AnyHashable?
     var reader: MarkdownReader?
+    var maxContentWidth: CGFloat = .infinity
 
     @State private var headings = MarkdownHeadingRegistry()
     @State private var localReader = MarkdownReader()
@@ -28,9 +29,10 @@ struct MarkdownPage: View {
                                 .id("top-\(index)")
                         }
                     }
-                    .padding(MarkdownStyle.pagePadding)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: maxContentWidth, alignment: .leading)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+                    .padding(MarkdownStyle.pagePadding)
+                    .frame(maxWidth: .infinity)
                 }
             }
             .id(identity)
@@ -55,7 +57,7 @@ struct MarkdownPage: View {
                 else { headings.jump(to: jump.path) }
             }
             .transformEnvironment(\.markdownAvailableWidth) { width in
-                if let contentWidth { width = max(1, contentWidth - 2 * MarkdownStyle.pagePadding) }
+                if let contentWidth { width = max(1, contentWidth) }
             }
         }
         .environment(\.markdownHeadingRegistry, headings)

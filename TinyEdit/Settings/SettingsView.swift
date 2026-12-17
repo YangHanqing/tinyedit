@@ -147,6 +147,15 @@ private struct EditorSettingsPane: View {
             Picker("Markdown preview layout", selection: appState.setting(\.markdownPreviewLayout)) {
                 ForEach(MarkdownPreviewLayout.allCases, id: \.self) { Text($0.label).tag($0) }
             }
+            Picker("Maximum Markdown preview width", selection: appState.setting(\.markdownPreviewWidth)) {
+                ForEach(MarkdownPreviewWidth.allCases, id: \.self) { width in
+                    if width == .unlimited {
+                        Text("Unlimited").tag(width)
+                    } else {
+                        Text("\(width.rawValue) pt").tag(width)
+                    }
+                }
+            }
         }
     }
 
