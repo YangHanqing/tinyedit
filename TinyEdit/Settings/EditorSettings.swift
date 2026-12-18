@@ -49,6 +49,13 @@ enum MarkdownPreviewLayout: String, CaseIterable, Sendable {
     }
 }
 
+/// Maximum width of the rendered Markdown column, excluding the page margins.
+enum MarkdownPreviewWidth: Int, CaseIterable, Sendable {
+    case unlimited = 0, narrow = 640, regular = 800, wide = 960
+
+    var limit: CGFloat { self == .unlimited ? .infinity : CGFloat(rawValue) }
+}
+
 /// Where a cursor-line math ghost may appear. Code languages never calculate, whatever this is.
 enum InlineCalculationMode: String, CaseIterable, Sendable {
     case off
@@ -90,6 +97,7 @@ struct EditorSettings: Equatable, Sendable {
     var markdownPreviewByDefault = false
     /// Every window's preview takes this layout; the title bar's expand button and View ▸ Preview Only switch it.
     var markdownPreviewLayout = MarkdownPreviewLayout.split
+    var markdownPreviewWidth = MarkdownPreviewWidth.unlimited
     /// On Save, before writing. Markdown and Diff keep theirs (a Markdown line break, a blank context line).
     var trimTrailingWhitespaceOnSave = false
     var ensureFinalNewline = false
@@ -149,6 +157,7 @@ struct EditorSettings: Equatable, Sendable {
         static let showInvisibles = "tinyedit.showInvisibles"
         static let markdownPreviewByDefault = "tinyedit.markdownPreviewByDefault"
         static let markdownPreviewLayout = "tinyedit.markdownPreviewLayout"
+        static let markdownPreviewWidth = "tinyedit.markdownPreviewWidth"
         static let trimTrailingWhitespaceOnSave = "tinyedit.trimTrailingWhitespaceOnSave"
         static let ensureFinalNewline = "tinyedit.ensureFinalNewline"
         static let recognizeDocumentTables = "tinyedit.recognizeDocumentTables"
@@ -188,6 +197,7 @@ struct EditorSettings: Equatable, Sendable {
         if let raw = d.string(forKey: Key.markdownPreviewLayout), let layout = MarkdownPreviewLayout(rawValue: raw) {
             s.markdownPreviewLayout = layout
         }
+        s.markdownPreviewWidth = MarkdownPreviewWidth(rawValue: d.integer(forKey: Key.markdownPreviewWidth)) ?? .unlimited
         if d.object(forKey: Key.trimTrailingWhitespaceOnSave) != nil {
             s.trimTrailingWhitespaceOnSave = d.bool(forKey: Key.trimTrailingWhitespaceOnSave)
         }
@@ -247,6 +257,7 @@ struct EditorSettings: Equatable, Sendable {
         d.set(showInvisibles, forKey: Key.showInvisibles)
         d.set(markdownPreviewByDefault, forKey: Key.markdownPreviewByDefault)
         d.set(markdownPreviewLayout.rawValue, forKey: Key.markdownPreviewLayout)
+        d.set(markdownPreviewWidth.rawValue, forKey: Key.markdownPreviewWidth)
         d.set(trimTrailingWhitespaceOnSave, forKey: Key.trimTrailingWhitespaceOnSave)
         d.set(ensureFinalNewline, forKey: Key.ensureFinalNewline)
         d.set(recognizeDocumentTables, forKey: Key.recognizeDocumentTables)

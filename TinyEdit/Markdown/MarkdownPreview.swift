@@ -11,7 +11,8 @@ struct MarkdownPreview: View {
             MarkdownReadingToolbar(reader: appState.previewReader)
             ThemeDivider()
             MarkdownPage(blocks: appState.previewBlocks, message: appState.previewMessage,
-                         identity: appState.session.selectedBufferID, reader: appState.previewReader)
+                         identity: appState.session.selectedBufferID, reader: appState.previewReader,
+                         maxContentWidth: appState.settings.markdownPreviewWidth.limit)
         }
             .environment(\.markdownOpenDocument, OpenURLAction { url in
                 Task { await appState.openMarkdownLink(url) }
