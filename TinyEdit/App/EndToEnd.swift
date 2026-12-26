@@ -26,7 +26,7 @@ enum EndToEnd {
     static func prepare() {
         guard let phase else { return }
         let fm = FileManager.default
-        if [3, 4, 5, 7, 8, 9, 10].contains(phase) {
+        if [3, 4, 5, 7, 8, 9, 10, 12].contains(phase) {
             try? fm.removeItem(at: base)
             try? fm.createDirectory(at: root, withIntermediateDirectories: true)
         }
@@ -77,6 +77,7 @@ enum EndToEnd {
         Task {
             await settle(600)
             switch phase {
+            case 12: await phasePalettes()
             case 5: await phasePerfSetup()
             case 6: await phasePerf()
             case 7: await phaseMarkdownSelection()
@@ -1209,6 +1210,56 @@ enum EndToEnd {
             return point
         }
         return NSPoint(x: screen.maxX - 4, y: screen.minY + 4)
+    }
+
+    /// Keep the same live text view through palette switches, including while a selection is active.
+    private static func phasePalettes() async {
+        let main = Workspaces.shared.main
+        check(await wait { main.launchGateOpen }, "session opened")
+        let saved = main.settings
+        defer { main.updateSettings(saved) }
+        guard main.newTab() else { check(false, "new tab"); return }
+        await settle()
+        let view = main.host.textView
+        let source = "// TinyEdit\nlet count = 123\nlet note = \"Hello, 世界\"\n"
+        view.insertText(source, replacementRange: NSRange(location: 0, length: 0))
+        main.setLanguage(.swift)
+        let selection = NSRange(location: 24, length: 3)
+        view.setSelectedRange(selection)
+        await settle()
+        let generation = main.activeStore?.generation
+        let swaps = main.host.contentSwaps
+        let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView().environment(main)))
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        var settings = saved
+        settings.appearance = .system
+        main.updateSettings(settings)
+        await settle()
+        snapshot(window, "palette-settings")
+        for palette in Palette.allCases {
+            settings.appearance = palette.dark ? .dark : .light
+            main.updateSettings(settings)
+            if palette.dark { settings.palettes.dark = palette } else { settings.palettes.light = palette }
+            settings.palettes[palette] = 0
+            main.updatePalettes(settings.palettes, save: false)
+            await settle(180)
+            snapshot(main.window, "palette-" + palette.rawValue)
+            if palette == .slate {
+                for level in [palette.range.lowerBound, palette.range.upperBound, 0] {
+                    settings.palettes[palette] = level
+                    main.updatePalettes(settings.palettes, save: false)
+                    await settle(150)
+                    snapshot(main.window, "palette-slate-\(level)")
+                    if level > 0 { snapshot(window, "palette-bright") }
+                }
+            }
+            check(view.string == source && view.selectedRange() == selection &&
+                  main.activeStore?.generation == generation && main.host.contentSwaps == swaps,
+                  "preserves document and selection in " + palette.rawValue)
+        }
+        main.activeStore?.undoManager.undo()
+        check(view.string.isEmpty, "one undo still removes the original insertion")
     }
 
     private static func snapshot(_ window: NSWindow?, _ name: String) {

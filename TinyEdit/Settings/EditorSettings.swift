@@ -86,6 +86,7 @@ struct EditorSettings: Equatable, Sendable {
     var wordWrap = true
     var showLineNumbers = true
     var appearance = AppearanceMode.system
+    var palettes = PalettePreferences()
     var appIcon = AppIconStyle.notepad
     var backgroundPattern = BackgroundPattern.off
     var inlineCalculation = InlineCalculationMode.plainText
@@ -174,6 +175,7 @@ struct EditorSettings: Equatable, Sendable {
 
     static func load(from d: UserDefaults = .standard) -> EditorSettings {
         var s = EditorSettings()
+        s.palettes = PalettePreferences.load(d.data(forKey: PalettePreferences.key))
         if d.object(forKey: Key.highlightMatchingBrackets) != nil { s.highlightMatchingBrackets = d.bool(forKey: Key.highlightMatchingBrackets) }
         if d.object(forKey: Key.highlightSelectionOccurrences) != nil { s.highlightSelectionOccurrences = d.bool(forKey: Key.highlightSelectionOccurrences) }
         if d.object(forKey: Key.autoIndent) != nil { s.autoIndent = d.bool(forKey: Key.autoIndent) }
@@ -271,6 +273,7 @@ struct EditorSettings: Equatable, Sendable {
         d.set(jsonMarkJWTExpiry, forKey: Key.jsonMarkJWTExpiry)
         d.set(jsonMarkDecodes, forKey: Key.jsonMarkDecodes)
         d.set(appearance.rawValue, forKey: Key.appearance)
+        palettes.save(to: d)
         d.set(appIcon.rawValue, forKey: Key.appIcon)
         d.set(backgroundPattern.rawValue, forKey: Key.backgroundPattern)
         d.set(inlineCalculation.rawValue, forKey: Key.inlineCalculation)

@@ -542,6 +542,10 @@ final class EditorTextView: NSTextView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        paletteChanged()
+    }
+
+    func paletteChanged() {
         inlineHintView.needsDisplay = true
         whitespaceMarkView.needsDisplay = true
         onAppearanceChanged?()

@@ -54,6 +54,10 @@ private struct GeneralSettingsPane: View {
                     ForEach(AppearanceMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                if appState.settings.appearance != .dark { PalettePicker(dark: false) }
+                if appState.settings.appearance != .light { PalettePicker(dark: true) }
+            }
+            Section {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("App Icon")
                     AppIconChoices(selection: appState.setting(\.appIcon))
@@ -255,7 +259,7 @@ private struct EditorSettingsPane: View {
 }
 
 extension Text {
-    func settingsFootnote() -> some View {
+    @MainActor func settingsFootnote() -> some View {
         font(.caption).foregroundStyle(Color.textSecondary).fixedSize(horizontal: false, vertical: true)
     }
 }

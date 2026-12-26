@@ -138,6 +138,12 @@ final class EditorTextHost: NSObject, NSTextViewDelegate {
 
     func apply(settings new: EditorSettings, stores: [BufferTextStore]) {
         guard new != settings else { return }
+        if new.palettes != settings.palettes {
+            settings.palettes = new.palettes
+            backgroundView.needsDisplay = true
+            textView.paletteChanged()
+            if new == settings { return }
+        }
         let fontChanged = new.fontSize != settings.fontSize || new.tabWidth != settings.tabWidth
         let wrapChanged = new.wordWrap != settings.wordWrap
         // Not `scrollRangeToVisible`: its caret rect walks the caret line's CoreText offsets, which

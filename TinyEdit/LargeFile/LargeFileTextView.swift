@@ -70,7 +70,14 @@ final class LargeFileTextView: NSView, NSMenuItemValidation {
     override var acceptsFirstResponder: Bool { true }
     override var undoManager: UndoManager? { document?.undoManager }
 
+    private var palettes = PalettePreferences()
+
     func apply(settings: EditorSettings) {
+        if settings.palettes != palettes {
+            palettes = settings.palettes
+            lineCache.removeAll()
+            needsDisplay = true
+        }
         guard settings.fontSize != fontSize || settings.tabWidth != tabWidth else { return }
         fontSize = settings.fontSize
         tabWidth = settings.tabWidth

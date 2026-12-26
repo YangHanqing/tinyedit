@@ -228,6 +228,12 @@ final class DiffTextView: NSTextView {
         textContainerInset = NSSize(width: 0, height: 8)
         selectedTextAttributes = [.backgroundColor: Theme.textSelection]
         setAccessibilityLabel(String(localized: "Differences"))
+        NotificationCenter.default.addObserver(self, selector: #selector(redrawPalette),
+                                               name: Theme.paletteChanged, object: nil)
+    }
+
+    @objc private func redrawPalette(_ notification: Notification) {
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

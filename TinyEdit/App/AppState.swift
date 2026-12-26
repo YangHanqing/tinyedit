@@ -560,11 +560,21 @@ final class AppState {
 
     // MARK: Settings
 
+    /// Live slider updates skip unrelated settings, syntax scans and disk writes.
+    func updatePalettes(_ palettes: PalettePreferences, save: Bool = true) {
+        guard settings.palettes != palettes else { return }
+        Theme.apply(palettes)
+        settings.palettes = palettes
+        for other in Workspaces.shared.all where other !== self { other.settings.palettes = palettes }
+        if save { palettes.save() }
+    }
+
     /// Settings are app-wide: every window takes the change, and it is saved and applied to the app once.
     func updateSettings(_ new: EditorSettings) {
         let s = new.clamped()
         guard s != settings else { return }
         let appearanceChanged = s.appearance != settings.appearance
+        if s.palettes != settings.palettes { Theme.apply(s.palettes) }
         let iconChanged = s.appIcon != settings.appIcon
         applySettings(s)
         s.save()
@@ -576,6 +586,13 @@ final class AppState {
     /// This window's side of a settings change.
     func applySettings(_ s: EditorSettings) {
         guard s != settings else { return }
+        var visual = settings
+        visual.palettes = s.palettes
+        visual.appearance = s.appearance
+        if visual == s {
+            settings = s
+            return
+        }
         let languageSuggestionsChanged = s.suggestLanguageWhileTyping != settings.suggestLanguageWhileTyping
         let pasteSuggestionsChanged = s.suggestPasteDecodes != settings.suggestPasteDecodes
             || s.suggestPasteLanguage != settings.suggestPasteLanguage

@@ -4,6 +4,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func applicationWillFinishLaunching(_ notification: Notification) {
         AppState.shared.settings.appearance.apply()
+        Theme.apply(AppState.shared.settings.palettes)
         AppState.shared.applyAppIcon()
     }
 

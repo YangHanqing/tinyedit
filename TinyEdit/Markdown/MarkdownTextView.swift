@@ -120,6 +120,12 @@ final class MarkdownLabelView: NSView {
         layout.addTextContainer(container)
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
+        NotificationCenter.default.addObserver(self, selector: #selector(redrawPalette),
+                                               name: Theme.paletteChanged, object: nil)
+    }
+
+    @objc private func redrawPalette(_ notification: Notification) {
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
