@@ -142,5 +142,6 @@ struct EditorBackground: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         (nsView as? PatternSurface)?.pattern = pattern
+        nsView.needsDisplay = true
     }
 }
