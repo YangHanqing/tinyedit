@@ -394,7 +394,17 @@ enum EditorDecorationDrawing {
         }
         if !d.currentFindMatch.isEmpty {
             Theme.findMatchCurrent.setFill()
-            for r in d.currentFindMatch where r.intersects(dirtyRect) { r.fill() }
+            // AppKit paints an inactive selection over the fill while the find field has focus.
+            // Keep the outline outside that selection so it remains visible.
+            Theme.warning.setStroke()
+            let width: CGFloat = 1.5
+            for r in d.currentFindMatch where r.insetBy(dx: -width, dy: -width).intersects(dirtyRect) {
+                r.fill()
+                let box = r.insetBy(dx: -width / 2, dy: -width / 2)
+                let outline = NSBezierPath(roundedRect: box, xRadius: 2, yRadius: 2)
+                outline.lineWidth = width
+                outline.stroke()
+            }
         }
         for mark in d.valueMarks where mark.rect.intersects(dirtyRect) {
             drawValueMark(mark, font: d.markFont)
